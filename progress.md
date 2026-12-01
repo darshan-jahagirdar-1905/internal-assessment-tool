@@ -1,8 +1,18 @@
 # Progress
 
-Every change to this repo gets one row here, newest first, in the same commit as the change. Format and rules: `AGENTS.md` section 7.
+Every change to this repo gets one row, newest first, in the same commit as the change. Format and rules: `AGENTS.md` section 7.
 
-## Log
+**Where we are:** V1 is built and live (its log is below and closed). **V2 is being built now**: the design is `architecture.md`, the step plan and each step's status are in its section 13.2, and where the code still differs from the design is in its section 0.3. **New rows go in the V2 log.**
+
+## V2 log
+
+| Date | Who | Area | What changed |
+|---|---|---|---|
+| 2026-12-01 | Darshan | docs | The docs now describe V2, agreed with the team on 1 Dec 2026 and not built yet: `architecture.md` is rewritten as the V2 design (modules holding videos, PDF slides and documents, readings and links; seven question types; module quizzes checked one question at a time until every answer is right; learner points and ranks; a 4-step Create course builder with drag and drop; cover images and PDFs in private Supabase Storage), with V1 kept as a short summary and a list of where the code still differs (section 0.3). HRMS integration is renamed V3. `AGENTS.md` now opens with where the project stands and updates its rules for V2, and this log is split into V2 and V1. Known issue: the daily keep-alive did not stop the database pausing (paused about 30 Nov, restored 1 Dec with no data lost); for now a developer unpauses it by hand. Next: V2-1, the database, when a person asks for it |
+
+## V1 log (4–16 Nov 2026, closed)
+
+V1 built sign-in, courses as levels of YouTube videos with level quizzes, the final test, the admin builder and results (`architecture.md` 0.3 and 13.1). No new rows here.
 
 | Date | Who | Area | What changed |
 |---|---|---|---|

@@ -2,7 +2,7 @@
 
 Employees sign in with their company email (WorkOS sends a 6-digit code), enroll in courses and work through each course as a path of levels: a level's videos, then a short quiz that must be answered fully right to unlock the next level, then a final test that gives their score. Admins build courses (with an import box for question lists), assign them by email and track results.
 
-Live at https://internal-assessment-tool.vercel.app. Status and next steps: `architecture.md` section 13.
+That is V1, live at https://internal-assessment-tool.vercel.app. **V2 is being built now** (modules with videos, PDFs, readings and links, seven question types, points, a new course builder): `architecture.md` describes it, section 0 says what is still V1, section 13 has the plan and status.
 
 | Path | What |
 |---|---|

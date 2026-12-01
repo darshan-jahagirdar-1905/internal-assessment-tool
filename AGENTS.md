@@ -8,18 +8,28 @@ Instructions for any AI coding agent working in this repository. Read this whole
 >
 > This applies in **every** permission mode, including **Accept edits** and **Auto** in cloud sessions. Finishing a task never means committing it, even if the task says "finish", "ship it" or "push when done". If nobody answers, leave the changes uncommitted and say so.
 
+> ## READ FIRST: WHERE THE PROJECT IS
+>
+> - **V1 is built and live** (4–16 Nov 2026): sign-in, courses as levels of YouTube videos with level quizzes, a final test, the admin builder and results.
+> - **V2 is being built now** (decided 1 Dec 2026): modules holding videos, PDFs, readings and links; seven question types; module quizzes checked one question at a time; learner points and ranks; a 4-step Create course builder; private file storage.
+> - **`architecture.md` describes V2.** Its section 0 says how to read it, section 0.3 lists every place where today's code is still V1, and section 13.2 is the V2 step plan with each step's status.
+> - **Build V2 only in the order of `architecture.md` 13.2, and each step only when a person asks for it.** When fixing V1 code that no V2 step has changed yet, keep to V1 behaviour (0.3) and don't half-build V2 inside the fix.
+> - **"Level" and "Module" are the same thing:** `levels`, `level_id` and `/levels/...` in the database, API and code; "Module" on every screen.
+> - **The pilot** (60–80 employees) comes after V2. **V3** is HRMS integration, later.
+> - `CLAUDE.md` only contains `@AGENTS.md`, which loads this file. Put every agent instruction here, never in `CLAUDE.md`.
+
 ---
 
 ## 1. Project
 
-An internal learning platform (V1 pilot). Employees sign in, enroll in courses (or are assigned them), watch each course's videos to at least 80% in order, then take the course's assessment and see only their score. Admins build courses, assign them by email, and track progress and results.
+An internal learning platform. Employees sign in with their company email, enroll in courses (or are assigned them), work through each course's modules (items in order, then a module quiz), then take the final test and see only their score. They earn points and ranks along the way. Admins build courses in a 4-step Create course section, assign them by email, and track progress and results. See the box above for what is built (V1) and what is being built (V2).
 
 The repo keeps **two docs**, and both must stay accurate:
 
 | Doc | What it holds | When it changes |
 |---|---|---|
-| `architecture.md` | The design: scope, stack, database, RLS, endpoints, rules | Only when the design changes, and only after the person agrees (section 5) |
-| `progress.md` | A log of every change: who did what, and when | In **every** commit (section 7) |
+| `architecture.md` | The V2 design (source of truth), with a short summary of V1 as built and where the code still differs (section 0.3) | When the design changes (only after the person agrees, section 5), and when a V2 step ships (its status in 13.2 and its rows in 0.3) |
+| `progress.md` | A log of every change: who did what, and when. The V2 log on top takes all new rows; the V1 log below is closed | In **every** commit (section 7) |
 
 `architecture.md` is the source of truth. If a task conflicts with it or goes beyond it, stop and ask.
 
@@ -47,24 +57,24 @@ If the committing person's email is blank, ask for it once and add it to this ta
 
 1. Run `git status`. If there are uncommitted changes you didn't make, leave them alone and mention them. Never discard, stash or overwrite someone else's work.
 2. Make sure you start from the latest `main`: run `git fetch origin main`, and if `main` has moved, bring it in with `git pull --rebase origin main` (only your unpushed commits are replayed). If this fails because of uncommitted changes, tell the person instead of forcing it.
-3. Read the latest entries in `progress.md`, so you know what changed recently.
-4. Read the sections of `architecture.md` that relate to the task.
+3. Read the latest rows of the **V2 log** in `progress.md`, so you know what changed recently.
+4. Read `architecture.md` section 0 (versions, what is still V1, the step plan), then the sections that relate to the task.
 
 ---
 
 ## 4. Hard rules (never break these)
 
 1. **Never commit or push without asking first** (Rule 1 at the top of this file).
-2. **Until V1 ships, commits are pushed straight to `main`, and only when the committing person says "commit and push"** (section 6). Every push to `main` deploys to production, so the checks must pass first. Never force push. After V1, the team goes back to branches and pull requests.
+2. **Until the pilot goes live, commits are pushed straight to `main`, and only when the committing person says "commit and push"** (section 6). This covers all of V2, which is built before the pilot. Every push to `main` deploys to production, so the checks must pass first. Never force push. After the pilot goes live, the team goes back to branches and pull requests.
 3. **RLS stays on every table, with no policies for public access.** The `anon` and `authenticated` roles get no table or function privileges.
-4. **The browser never queries tables directly.** All data goes through the `/api` (learner) and `/api/admin` routes.
+4. **The browser never queries tables directly.** All data goes through the `/api` (learner) and `/api/admin` routes. The one exception (V2, `architecture.md` 9.12): files are uploaded to and read from **private** Supabase Storage buckets directly, but only through a short-lived signed URL the API creates for one file after checking the user.
 5. **`DATABASE_URL` and other server secrets are only in Vercel server environment variables.** Never in frontend code, never with a `VITE_` prefix, never committed.
-6. **Learner routes never return `options.is_correct`, `answers.is_correct`, `answers.points_awarded`, pass/fail or `courses.pass_percentage`.** Learners see only their final-test score, never the final test's pass/fail. The one exception: after a **level-quiz** try they may see how many were right and which of its questions were wrong, never the correct option, and whether each level is passed (`architecture.md` section 9.8).
+6. **Learner routes never return `options.is_correct`, `answers.is_correct`, `answers.points_awarded`, pass/fail or `courses.pass_percentage`.** Learners see only their final-test score, never the final test's pass/fail. The one exception: in a **module (level) quiz** they may see whether an answer is right, which questions were wrong, and (V2) which parts of their **own** answer are right or wrong (their chosen options, pairs or step positions), and whether each level is passed. Never the correct option, the correct matches, the correct order or the accepted blanks, in any form (`architecture.md` 9.4 and 9.8). Points are fine to show.
 7. **Every learner query is scoped to the user returned by `getCurrentUser()`** (`server/lib/identity.ts`). The API never accepts a user id from the browser for learner routes.
 8. **Every admin request checks that the signed-in user has `role = 'admin'` first.** Identity is worked out only in `server/lib/identity.ts`; sign-in uses WorkOS AuthKit (`architecture.md` section 4.3).
 9. **Every new database function gets** `revoke execute ... from public, anon, authenticated`. The API connects as the owner role, so no grant is needed.
 10. **Schema changes are new migration files.** Never edit a migration that has already been applied or committed.
-11. **Secrets never go in the repo or in the cloud session's environment variables.** Server secrets (`DATABASE_URL`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`) live in Vercel environment variables without a `VITE_` prefix, set by a person. The frontend needs no environment variables. `.env*` files stay in `.gitignore`, except `.env.example`. The repo is public.
+11. **Secrets never go in the repo or in the cloud session's environment variables.** Server secrets (`DATABASE_URL`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and from V2 `SUPABASE_SECRET_KEY`) live in Vercel environment variables without a `VITE_` prefix, set by a person. The frontend needs no environment variables. `.env*` files stay in `.gitignore`, except `.env.example`. The repo is public.
 12. **Published courses are read-only, except the pass mark.** Other changes go through "duplicate as new draft". Pass/fail is computed from the score and the course's current pass mark, never stored.
 13. **Test sign-in never works in production.** It needs `TEST_SIGNIN=on` and a non-production deployment. Before the pilot, the test data is cleared and test sign-in is turned off everywhere (one Supabase project).
 14. **Sign-in sessions stay server-side.** WorkOS tokens never reach the browser (only the encrypted HttpOnly cookie), only allowed company domains get a session, and every non-GET API request must pass the `Origin` check.
@@ -84,7 +94,7 @@ If the committing person's email is blank, ask for it once and add it to this ta
 
 ## 6. Committing (every commit)
 
-**Until V1, everyone works directly on `main`:** commit locally, then push to `main`. There are no pull requests. Every push to `main` deploys to production straight away, so a broken push breaks the live site. Follow these steps every time.
+**Until the pilot goes live (so for all of V2), everyone works directly on `main`:** commit locally, then push to `main`. There are no pull requests. Every push to `main` deploys to production straight away, so a broken push breaks the live site. Follow these steps every time.
 
 1. **Check.** Run the checks that exist for what you changed (section 8). Don't commit if they fail; tell the person instead.
 2. **Update `progress.md`.** Each commit gets one row (section 7), in the same commit.
@@ -128,7 +138,7 @@ If the committing person's email is blank, ask for it once and add it to this ta
 
 ## 7. progress.md
 
-Add one row for **every** commit, however small, at the **top** of the log table (newest first).
+Add one row for **every** commit, however small, at the **top** of the **V2 log** table (newest first). Never add rows to the V1 log; it is closed.
 
 ```
 | Date | Who | Area | What changed |
@@ -139,7 +149,9 @@ Add one row for **every** commit, however small, at the **top** of the log table
 - **Date:** today's date (run `date +%F`).
 - **Who:** the person committing (asked in section 6).
 - **Area:** one of `db`, `api`, `admin-ui`, `take-ui`, `email`, `csv`, `docs`, `setup`.
-- **What changed:** one plain sentence about what now works or is different, not how it was coded. Add "Next:" or "Known issue:" only if it matters to the others.
+- **What changed:** one plain sentence about what now works or is different, not how it was coded. Name the V2 step (for example "V2-1") when the commit belongs to one. Add "Next:" or "Known issue:" only if it matters to the others.
+
+When a commit finishes a V2 step, also update that step's status in `architecture.md` 13.2 and remove its rows from 0.3, in the same commit.
 
 If you write `progress.md` before asking who is committing, fill in the name after they answer, before committing.
 
@@ -169,7 +181,7 @@ supabase db reset                    # re-apply all migrations locally (wipes LO
 
 **Migrations on Supabase are applied through the Supabase connector**, which records its own version numbers (not the file timestamps). Don't run `supabase db push` against the hosted project: the CLI wouldn't recognise the applied migrations and would try to run them again.
 
-**Hosted Supabase and Vercel:** use the Supabase and Vercel connectors. Ask before any change (section 5). Resend and other integrations are written in code, not used through connectors. Supabase is used only as the database. Vercel's project root is the repo root: it builds `web/` and serves the API from `api/`.
+**Hosted Supabase and Vercel:** use the Supabase and Vercel connectors. Ask before any change (section 5). Resend and other integrations are written in code, not used through connectors. Supabase is used only as the database, plus (from V2-2) private Storage buckets for cover images and PDFs. Vercel's project root is the repo root: it builds `web/` and serves the API from `api/`.
 
 **Cloud sessions:** the Supabase CLI isn't pre-installed, but it runs through npx: `npx -y supabase@2.48.3 ...`. `supabase start` / `db reset` still need Docker. If a check below needs a tool that isn't available, say which check you couldn't run instead of skipping it silently.
 
@@ -187,7 +199,9 @@ supabase db reset                    # re-apply all migrations locally (wipes LO
 
 - **TypeScript strict mode.** Avoid `any`; if it's unavoidable, add a comment saying why.
 - **API:** a Hono app in `server/`. Validate every request body with Zod. Shared code (database client, identity, WorkOS client, YouTube checks, CSV) lives in `server/lib/`. Sign-in routes live in `server/auth/`. Only `api/index.ts` may import Vercel-specific code.
-- **Database logic that must be atomic** (starting, submitting, auto-submitting attempts) lives in Postgres functions that the API calls with plain SQL. This includes recording video progress.
-- **Frontend:** all server calls go through `web/src/api/learnerApi.ts` and `web/src/api/adminApi.ts`. The frontend never connects to Supabase or the database.
+- **Database logic that must be atomic** lives in Postgres functions that the API calls with plain SQL: starting, submitting and auto-submitting attempts, recording video progress, and in V2 opening and completing items, checking module-quiz questions and awarding points (`architecture.md` 6.1.2, 9.8). Points are only ever awarded inside these functions.
+- **Frontend:** all server calls go through `web/src/api/learnerApi.ts` and `web/src/api/adminApi.ts`. The frontend never connects to the database and never uses `supabase-js`. The only direct Supabase traffic is uploading or viewing one file through a signed Storage URL that an API call returned (hard rule 4).
+- **Naming:** "level" in the database, API paths and code; "Module" in every piece of on-screen text.
+- **Versions:** write V1, V2 and V3 with a capital V.
 - **Folder structure** follows `architecture.md` section 12.
 - Keep changes small and focused. One logical change per commit.
