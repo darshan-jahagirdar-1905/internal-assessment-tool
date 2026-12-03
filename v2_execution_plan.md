@@ -1,0 +1,363 @@
+# V2 execution plan
+
+**What this is:** the step-by-step plan for building V2 (`architecture.md` is the design; this file is the order of work). **One phase per session.** Each session starts with the session prompt in section 3, works on one phase only, and ends by updating this file (status table and session log) in its last commit.
+
+**Last updated:** 3 Dec 2026 · **Current phase:** P0 (not started)
+
+---
+
+## 1. Status
+
+Update this table in the commit that finishes a phase. Only one phase is "In progress" at a time.
+
+| Phase | Name | Status | Finished (commit) |
+|---|---|---|---|
+| P0 | Foundations: tag V1, dependencies with zero audit warnings, Zod 4 | Next | |
+| P1 | Safety net: committed smoke tests, run in CI; unused V1 routes removed | Not started | |
+| P2 | Database expand: new tables and columns, lessons from videos, V1 builder writes lessons | Not started | |
+| P3 | Database functions: items, per-question checks, points, new question types, partial credit | Not started | |
+| P4 | File storage: buckets, server variables, signed URLs | Not started | |
+| P5 | Learner API (additive): items, checks, points, new types | Not started | |
+| P6 | Learner screens switch to V2 | Not started | |
+| P7 | Admin API (additive): builder, uploads, preview, publish checks, results | Not started | |
+| P8 | Admin screens switch to V2: Manage courses, Create course, results | Not started | |
+| P9 | Clean-up: remove V1 paths, docs rewritten, full regression | Not started | |
+| P10 | Pilot content and launch: the real course, clearing test data, test round | Not started | |
+
+---
+
+## 2. Decisions locked for V2 (don't reopen without the team)
+
+Decided with Darshan, 1–3 Dec 2026. The full design is `architecture.md`; these are the points that shape the build.
+
+| Area | Decision |
+|---|---|
+| Release | **V2 is the pilot.** No separate pilot after V2 |
+| Branching | **Build straight on `main`**, one phase at a time, each push leaving the live site fully working (section 4). Nothing is deleted before V2 is built (the old branch `claude/charming-ramanujan-tuqr83` stays) |
+| V1 freeze | No new V1 features during the build; only fixes |
+| Dependencies | Zod 4; **`npm audit` shows 0 warnings** in the API and `web/` at the end of every phase |
+| Wording | "Level" in the database, API and code; "Module" on every screen |
+| Items | Video (YouTube link, 80% watched), slides (PDF, 15 MB), document (PDF, 5 MB), reading (plain text), link. Non-video items: opened, then Mark as done. No minimum time, no "every slide viewed" |
+| Question types | Single, multiple, true/false, scenario (no branching), match pairs, order the steps, fill the blank. No hints, no quick check |
+| Module quiz | One question at a time; fix and re-check until right; cleared when every question is right; per-part feedback, never the correct answer |
+| Final test | One attempt, no checking, score only; partial credit for match pairs and order the steps |
+| Points | Video 10, other item 5, question right first check 10 / later 5, module +20, final test = score %, course +50. Ranks: Starter 0, Learner 100, Contributor 300, Achiever 600, Expert 1000. Values may change later (management) |
+| Not in V2 | Leaderboards, leagues, streaks; uploaded videos; Word/PowerPoint; more categories than Communication; manager role; emails; retakes |
+| Builder | 4 steps (Basics, Modules & content, Quizzes & final test, Review & publish); drag and drop with `@dnd-kit`; remembers the furthest step; Preview as learner; Import questions with type tags (`architecture.md` 9.14) |
+| Files | Private Supabase Storage buckets, signed URLs only |
+| V1 quiz tries | Not converted. During the build, a module counts as cleared if either V2 checks or a V1 passed try say so; P9 removes the V1 part |
+| Smoke tests | Committed, run locally and in CI (P1) |
+| Hosting | Vercel Hobby (internal tool, not commercial) |
+| Database pausing | Unpaused by hand when it happens |
+| After the pilot | Clearing all test data, turning test sign-in off everywhere, WorkOS Production keys, WorkOS DPA. **Before** that: once one proper V2 test course exists (P10), remind Darshan to clear the old test courses |
+
+---
+
+## 3. Session prompt (paste this to start every session)
+
+> Continue the V2 build of the internal assessment tool. Read `AGENTS.md`, then `v2_execution_plan.md` sections 1–5, then the phase **P_** section and the `architecture.md` sections it lists. Work only on phase **P_**. Before writing code, tell me in a few lines what this phase will change, anything that differs from the plan, and anything you need from me. Follow the phase's steps and checks. Ask before any change to hosted Supabase or Vercel. At the end, update this plan's status table and session log, and ask me who is committing and whether to push.
+
+Fill in the phase number (for example P0). If the previous phase isn't "Done" in the status table, the session stops and says so.
+
+---
+
+## 4. How every phase works (safe building on `main`)
+
+### 4.1 Rules
+1. **Every push leaves the live site fully working**, for V1 screens and for whatever V2 parts are live. If a phase can't be split safely, stop and ask.
+2. **Database changes in three moves:** expand (add only), switch (code uses the new parts), clean up (remove old parts later, never in the same push). Code pushed before a migration is applied must work with both the old and the new schema.
+3. **Migrations:** a new file per change, never an edit to a committed one. Applied to Supabase only after the commit is pushed, from an up-to-date `main`, with the person's OK, and after the backup in 4.4.
+4. **New screens sit beside the old ones** until they are complete; the menu or route switches in one push.
+5. **Learner responses never contain the answer key** in any form (AGENTS.md rule 6). Every new learner endpoint gets a smoke-test assertion for this.
+6. Stay inside the phase. A problem that belongs to another phase goes into the session log, not into this phase's code.
+
+### 4.2 Start of session
+1. `git status` (leave other people's changes alone and mention them), `git fetch origin main`, `git pull --rebase origin main` if `main` moved.
+2. Read the status table and the **last session log entry**. Confirm the previous phase is Done.
+3. Set up locally (4.5), then run the full check list (4.3) **before** changing anything, so problems already on `main` are known.
+
+### 4.3 Checks (run before every commit, all must pass)
+| Check | Command |
+|---|---|
+| API typecheck, lint | `npm run typecheck && npm run lint` (repo root) |
+| Web typecheck, lint, build | `cd web && npm run typecheck && npm run lint && npm run build` |
+| Audit, both | `npm audit` and `cd web && npm audit`: **0 vulnerabilities** |
+| Database | Fresh Postgres: `scripts/ci-supabase-roles.sql`, every migration in order, `scripts/check-rls.sql`, every `supabase/tests/*.sql`, `supabase/seed.sql` |
+| Smoke tests (from P1) | The command P1 adds to `AGENTS.md` section 8 |
+| By hand, locally | Run the API and site with test sign-in and click through the flows the phase touches, as a learner and as an admin, on desktop and phone width |
+
+After pushing: CI green on the commit, the Vercel deployment Ready, `GET /api/health` returns `ok: true`, then the phase's "person checks on production" list (the agent can't sign in to production; a person does these).
+
+### 4.4 Hosted changes (ask every time)
+- **Before applying a migration:** copy the tables it changes into a private backup schema, for example `create schema if not exists backup_p2; create table backup_p2.questions as table public.questions;`. Revoke all on that schema from `anon` and `authenticated`. Drop the backup schema in the next phase once everything is fine.
+- **Apply** through the Supabase connector (never `supabase db push`). Then check: `list_migrations` shows it, the security advisor has no new warnings beyond "RLS enabled, no policy", V1 pages still load.
+- **Vercel variables and Storage buckets** are set by a person (P4); the agent says exactly what to set.
+- **Rollback:** code with Vercel's instant rollback (with the person's OK); database with a new migration, or by restoring from the backup schema.
+
+### 4.5 Local setup (fresh cloud containers)
+- `npm ci` at the root and in `web/`.
+- Postgres: Docker has no daemon in cloud sessions and `initdb` refuses to run as root, so run Postgres 16 as the `postgres` user in its home folder:
+  ```bash
+  mkdir -p /home/postgres && chown postgres /home/postgres
+  B=/usr/lib/postgresql/16/bin; D=/home/postgres/pgtest
+  su postgres -c "rm -rf $D && $B/initdb -D $D/data -U postgres --auth=trust >/dev/null && $B/pg_ctl -D $D/data -o '-p 54329 -k $D' -l $D/log start"
+  export PGHOST=$D PGPORT=54329 PGUSER=postgres PGDATABASE=postgres
+  ```
+  CI and Supabase use Postgres 17; anything version-sensitive is confirmed by CI.
+- `.env` for the local API (copy `.env.example`): `DATABASE_URL=postgres://postgres@localhost:54329/postgres` (Postgres also listens on localhost), `TEST_SIGNIN=on`, `ALLOWED_EMAIL_DOMAINS=transfunnel.com`, `APP_BASE_URL=http://localhost:5173`. Never commit `.env`.
+- Run: `npm run dev:api` (port 8787) and `cd web && npm run dev` (port 5173); sign in with Test sign-in as `darshanj@transfunnel.com` (admin in the seed) or any `@transfunnel.com` learner.
+- Playwright and Chromium are pre-installed in cloud sessions for browser checks (`require('playwright')`); use them for the by-hand checks when no person is clicking.
+
+### 4.6 End of session
+1. All checks pass; `progress.md` gets its V2-log row (naming the phase); this file gets its status update and a session log entry (section 6).
+2. `architecture.md`: remove the phase's rows from 0.3 when the phase ships; fix any section that now says something untrue.
+3. Ask who is committing and whether to push (AGENTS.md section 6). After a push: CI, deploy, health, then tell the person the production checks to do.
+4. Hosted migration (if the phase has one): after the push, ask, back up, apply, check.
+
+---
+
+## 5. Where we started (verified 3 Dec 2026)
+
+- `main` at `bc32b60`, CI green, production deploy Ready, Supabase active (Postgres 17) with the 5 committed migrations applied.
+- All checks pass locally: API and web typecheck, lint and build; migrations, RLS check, function tests, seed.
+- `npm audit`: 11 warnings in the API (1 critical `cross-spawn`, 1 high Zod 3, 9 moderate: Hono, `@hono/node-server`, lint packages) and 11 in `web/` (1 critical `cross-spawn`, 2 high React Router 7.6, 8 moderate: Vite, lint packages). **A trial on a scratch copy** (in-range updates plus `zod@4`) gave **0 warnings in both** with typecheck, lint and build passing and no code changes; runtime behaviour of Zod 4 still has to be checked.
+- Live data is test data only: 4 users (1 admin), 5 courses (3 published, 1 draft, 1 archived), 9 levels, 8 videos, 50 questions (49 single, 1 multiple), 4 enrollments, 13 level-quiz tries, 2 final tests.
+- Vercel: one harmless runtime warning in 7 days ("TimeoutNegativeWarning" from the `postgres` driver 3.4.5 just after the database was unpaused).
+- Not committed by design: there are no automated tests for the API or screens (only the database functions); the 16 Nov regression scripts were temporary and are gone.
+- Unused V1 code: `PUT /admin/courses/:id/videos` and `PUT /admin/courses/:id/questions` (no screen calls them; `saveVideos`/`saveQuestions` in `web/src/api/adminApi.ts`).
+- Things V2 touches that are easy to miss: course list and results counts (videos, levels), duplicate (copies levels and videos only), publish checks, CSV columns, the report's `score_points`/`max_points` (become decimals), `enrollments.status = 'videos_done'` (now "all items done").
+
+---
+
+## 6. Session log
+
+Newest first. One entry per session: date, phase, who, what was done, what differs from the plan, open issues for the next session.
+
+| Date | Phase | Who | Done | Differs from plan / open issues |
+|---|---|---|---|---|
+| 2026-12-03 | Planning | Darshan | This plan written after verifying the codebase and live setup (section 5) | Import-questions design (`architecture.md` 9.14) committed with it |
+
+---
+
+## 7. Phases
+
+Each phase lists: goal, `architecture.md` sections to read, steps, files, hosted changes, checks beyond 4.3, person checks on production, rollback, done when.
+
+### P0 — Foundations
+
+**Goal:** a fixed V1 reference point and a clean, current dependency base.
+**Read:** `architecture.md` 0, 2.
+
+**Steps**
+1. Tag the current `main` as `v1-final` and push the tag (`git tag v1-final <sha> && git push origin v1-final`), after asking. Nothing is deleted.
+2. API (root): `npm audit fix` (in-range updates), then `npm install zod@^4`; also update `postgres` to the latest 3.4.x (fixes the TimeoutNegativeWarning). Don't take other major versions (`@workos-inc/node` 12, `typescript` 6/7, `eslint` 10, `vite` 7/8, `@vitejs/plugin-react` 5/6) unless needed for 0 warnings; list them in the session log as later updates.
+3. Web: `npm audit fix` (React Router 7.18.x, Vite 6.4.x, lint packages).
+4. Zod 4 code updates, even where Zod 4 still accepts the old form: `ZodTypeAny` → `ZodType` in `server/lib/http.ts`; `z.string().email()` → `z.email()` (`server/lib/email.ts`, `server/admin/routes/tracking.ts`); `z.string().uuid()` → `z.uuid()`; `z.string().datetime({ offset: true })` → `z.iso.datetime({ offset: true })`. Keep the error format the API returns (`{ error: 'validation', details: [{ path, message }] }`) the same.
+5. Check every Zod-validated route still accepts real inputs: course create/update with and without a due date, assign by email (good, wrong-domain and malformed addresses), answer save and submit, level quiz submit, video progress, role change.
+
+**Files:** `package.json`, `package-lock.json`, `web/package.json`, `web/package-lock.json`, `server/lib/http.ts`, `server/lib/email.ts`, the route files using Zod.
+**Hosted:** none (the tag is in GitHub only).
+**Extra checks:** `npm audit` 0 in both; a by-hand run of every route in step 5 locally; `npm outdated` noted in the session log.
+**Person checks on production:** sign in, open a course, watch a few seconds of a video, open admin Manage courses and a results page.
+**Rollback:** revert the commit (Vercel instant rollback if the deploy misbehaves).
+**Done when:** audit 0 in both, all checks pass, production checks OK, `architecture.md` 2 lists the new versions where it names them, `AGENTS.md` unchanged except if a command changed.
+
+### P1 — Safety net
+
+**Goal:** automated smoke tests that walk the app through its API, so every later push to `main` is checked by machine, locally and in CI. Unused V1 routes removed under that net.
+**Read:** `architecture.md` 7, 9.2–9.8, 13.
+
+**Steps**
+1. Add `tests/smoke/` using Node's built-in test runner (`node --test`, run through `tsx`; **no new package**). A helper starts the Hono app in-process (or `server/dev.ts` on a spare port) against the local database with `TEST_SIGNIN=on` and sends requests with the `x-test-user` header and a matching `Origin`.
+2. Cover V1 as it is today:
+   - **Learner:** list courses, enroll, the course page locks, video progress until complete (the 2× rule credits at most what could have played: post segments over a few real seconds against short seeded videos; no test-only shortcuts in the server), level quiz fail then pass, final test start, autosave, submit, double submit.
+   - **Admin:** create, save content, publish checks, publish, assign, tracking, report, stats, CSV, duplicate, archive, pass mark, roles.
+   - **Security:** every learner response checked for `is_correct`, `points_awarded`, `pass_percentage`, `passed` of the final test; another learner's data refused; admin routes refused to learners; a POST without the right `Origin` refused.
+3. A seed for the tests (`tests/smoke/seed.sql` or setup code), separate from `supabase/seed.sql`, with short videos (20 seconds) so tracking can complete quickly.
+4. CI: a step in the database job (Postgres 17 is already running there) that installs the API dependencies and runs the smoke tests after the function tests.
+5. Remove the unused `PUT /admin/courses/:id/videos` and `PUT /admin/courses/:id/questions` and `saveVideos`/`saveQuestions` in `adminApi.ts`; the smoke tests must still pass.
+6. `AGENTS.md` section 8: the smoke-test command; section 4.3 of this plan points to it.
+
+**Files:** `tests/smoke/*`, `package.json` (a `test:smoke` script), `.github/workflows/ci.yml`, `server/admin/routes/courses.ts`, `web/src/api/adminApi.ts`, `AGENTS.md`, `architecture.md` (7.3 drops the two legacy rows; 12 adds `tests/`; 0.3 updated).
+**Hosted:** none.
+**Extra checks:** the smoke tests pass locally and in CI; the run takes under 2 minutes.
+**Person checks on production:** none beyond a quick sign-in (nothing user-visible changed).
+**Rollback:** revert.
+**Done when:** CI runs the smoke tests green; every V1 flow in step 2 is covered.
+
+### P2 — Database expand
+
+**Goal:** every new table and column from `architecture.md` 6.1.2 exists on Supabase, with existing videos copied into `lessons`, while V1 keeps working unchanged.
+**Read:** `architecture.md` 6.1, 6.2, 9.9–9.11.
+
+**Steps**
+1. New migration `supabase/migrations/<timestamp>_v2_expand.sql`:
+   - `courses.category` (default `'communication'`), `courses.cover_path`, `courses.build_step` (default 1); `levels.goal`.
+   - Tables `lessons`, `lesson_progress`, `quiz_checks`, `point_values` (with its rows), `points_ledger`, with indexes, RLS on, no policies, revokes.
+   - Widen `questions.type`; add `options.match_text`, `answers.response`.
+   - Backfill: one `lessons` row (`kind = 'video'`) per existing video, `position` = its order inside its level.
+   - **Not in this migration:** the column type change to decimals (P3), any function change (P3).
+2. **V1 builder writes lessons too** (so lessons stay in step while V1 screens are used): `PUT /admin/courses/:id/content` and `POST /admin/courses/:id/duplicate` insert a lesson for every video they insert. Deleting a level or video already cascades.
+3. **Decimal-safe reads, before P3 changes the type:** every place that reads `score_points`, `max_points` or `points_awarded` casts to `float8` in SQL (the report in `server/admin/routes/tracking.ts`), so it works with `int` now and `numeric` later.
+4. `scripts/check-rls.sql`: the five new tables in its lists. `supabase/tests/functions_test.sql`: checks that the backfill gives every video exactly one lesson in order, and that saving content in V1 keeps lessons in step.
+5. Smoke tests: V1 flows still pass; after saving content, lessons match videos.
+
+**Files:** the new migration, `server/admin/routes/courses.ts`, `server/admin/routes/tracking.ts`, `scripts/check-rls.sql`, `supabase/tests/functions_test.sql`, `tests/smoke/*`, `supabase/seed.sql` (lessons for its videos), `architecture.md` (0.3, 6.1.2 says "applied").
+**Hosted:** after the push and with OK: back up (4.4: `courses`, `levels`, `questions`, `options`, `answers`, `videos`), apply the migration, check that every video has a lesson (`select count(*) from videos v where not exists (select 1 from lessons l where l.video_id = v.id)` = 0).
+**Person checks on production:** V1 learner flow and the V1 course editor (save a draft) still work.
+**Rollback:** the migration only adds; leaving it in place is safe. Code: revert.
+**Done when:** applied on Supabase, V1 unchanged for users, lessons in step with videos.
+
+### P3 — Database functions
+
+**Goal:** the database can do everything V2 needs, while V1 behaviour stays the same for V1 data.
+**Read:** `architecture.md` 6.1.2, 6.1.3, 9.1–9.3, 9.8–9.11.
+
+**Steps**
+1. New migration `<timestamp>_v2_functions.sql`:
+   - Decimals: `answers.points_awarded` and `attempts.score_points` to `numeric(6,2)`.
+   - `level_cleared(enrollment, level)`: true if the level has no quiz questions, **or** every quiz question has a correct `quiz_checks` row, **or** (transition only, removed in P9) a V1 passed `level_quiz_attempts` row exists.
+   - `item_done(enrollment, lesson)` and the lock rules of 6.1.3 as SQL helpers.
+   - `award_points(user, enrollment, source_kind, source_id, points)`: inserts into `points_ledger` with `on conflict do nothing`.
+   - New: `open_lesson`, `complete_lesson`, `check_quiz_question` (9.8: response shapes 9.10, `parts`, points 10/5, module bonus, `module.cleared` log, practice after clearing).
+   - Updated: `record_video_progress` (lock by lesson order and `level_cleared`; on completion award video points); `start_attempt` (every module cleared); `submit_attempt` and `auto_submit_overdue` (all seven types, partial credit 9.3, final-test points and course bonus).
+   - `level_passed` stays (V1 code calls it) and becomes a wrapper around `level_cleared`; `submit_level_quiz` stays unchanged until P9.
+   - Revoke execute on every new function.
+2. `supabase/tests/functions_test.sql` grows to cover every new rule: each response shape, wrong-check `parts` never containing the key, first-check vs later points, each source paying once, module bonus once, practice earns nothing, lesson order and "done refused before opened", partial credit maths and pass/fail on decimals, V1 passed try counting during the transition.
+3. Smoke tests: V1 flows unchanged; the report shows decimals correctly.
+
+**Files:** the migration, `supabase/tests/functions_test.sql`, `scripts/check-rls.sql`, `tests/smoke/*`, `architecture.md` (0.3, any rule clarified while writing SQL, with the person's OK).
+**Hosted:** after the push and with OK: back up `answers`, `attempts`; apply; run a read-only check that existing scores and percentages are unchanged.
+**Person checks on production:** V1 learner flow including a level quiz and the final test (on a test course), admin results page.
+**Rollback:** a new migration restoring the previous function bodies (kept in the V1 migration files) and types.
+**Done when:** applied; all function tests pass in CI; V1 unchanged for users.
+
+### P4 — File storage
+
+**Goal:** private buckets and signed URLs work end to end on the server, with nothing visible to users yet.
+**Read:** `architecture.md` 2 (variables), 6.2, 6.3, 9.12, 10.
+
+**Steps**
+1. Tell the person exactly what to set up, and wait for them:
+   - Supabase dashboard: buckets `covers` (JPEG, PNG, WebP, 5 MB), `documents` (PDF, 5 MB), `slides` (PDF, 15 MB), all private, no policies.
+   - Vercel (Production and Preview): `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` (Sensitive; a Supabase secret API key). First check whether the unused `PROJECT_URL` and `SUPABASE_SECRET` already hold the right values; reuse only with the person's OK.
+   - Never ask for the key in chat.
+2. `server/lib/storage.ts`: create signed upload URLs and signed read URLs through the Storage REST API with `fetch`; build paths `<course id>/<random uuid>.<ext>`; check content type and size against 6.3 before asking Storage. `server/lib/config.ts` reads the two variables.
+3. Admin routes (additive): `POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`. Learner: `GET /courses/:id/cover`.
+4. Locally: the smoke tests use a stand-in for the Storage API (a small fetch stand-in written in this phase and kept in `tests/smoke/`), since the sandbox can't reach Supabase Storage directly.
+5. `scripts/check-rls.sql` can't see Storage; add the Storage items of the 6.2 checklist to the release checklist instead.
+
+**Files:** `server/lib/storage.ts`, `server/lib/config.ts`, `server/admin/routes/files.ts` (new), `server/learner/routes/courses.ts` (cover), `tests/smoke/*`, `.env.example` (names only, no values), `architecture.md` (0.3, 6.3 "set up").
+**Hosted:** the person sets the buckets and variables; after the push, the agent checks through the production API (as far as it can without signing in) and asks the person to upload one test PDF through a temporary admin check or the next phase.
+**Person checks on production:** the site still works; `/api/health` OK.
+**Rollback:** revert; buckets can stay.
+**Done when:** signed upload and read URLs work on production for one test file, refused for wrong types and sizes, refused for non-admins.
+
+### P5 — Learner API (additive)
+
+**Goal:** every V2 learner endpoint works, while the V1 screens keep using the fields they use today.
+**Read:** `architecture.md` 7.2, 9.4, 9.8–9.11.
+
+**Steps**
+1. New: `POST /lessons/:id/open`, `POST /lessons/:id/done`, `POST /levels/:id/quiz/check`.
+2. Extended (fields added, none removed): `GET /me` (points, rank), `GET /courses` (items, modules cleared, points), `GET /courses/:id` (modules with items and quiz state, points), `GET /levels/:id/quiz` (shuffled order, solved state, new types with no key), `GET /attempts/:id` and `PUT /attempts/:id/answers` (`response` for the new types), `POST /attempts/:id/submit` (`points_earned`).
+3. `server/lib/points.ts`: ranks (9.11).
+4. Smoke tests for every endpoint, including the answer-key assertions for every type and `parts`.
+5. `web/src/api/learnerApi.ts`: types for the new fields (no screen uses them yet).
+
+**Files:** `server/learner/routes/*` (new `lessons.ts`), `server/lib/points.ts`, `web/src/api/learnerApi.ts`, `tests/smoke/*`, `architecture.md` (0.3).
+**Hosted:** none.
+**Person checks on production:** V1 learner screens unchanged.
+**Rollback:** revert.
+**Done when:** all V2 learner endpoints pass the smoke tests; V1 screens unaffected.
+
+### P6 — Learner screens switch to V2
+
+**Goal:** learners use V2: Module wording, items, the module quiz one question at a time, the final test with every type, points and ranks.
+**Read:** `architecture.md` 8, 9.4, 9.8–9.11, 11.
+
+**Steps**
+1. Dashboard (`/`), Catalog, Course page, header points chip, navigation wording ("My learning").
+2. Item page `/courses/:id/items/:lessonId` (PDF in page or "Open PDF" on phones, reading, link) and the video page's "next" action through items.
+3. Module quiz page: one question at a time, Check, per-type feedback, practice mode after clearing.
+4. Final test: inputs for match pairs (select per row), order the steps (move up/down buttons; drag is admin-only), fill the blank, true/false, scenario.
+5. Every screen at phone width; empty, locked and error states.
+6. The V1 whole-quiz route stays on the server until P9 but no screen calls it.
+
+**Files:** `web/src/pages/learner/*`, `web/src/components/*`, `web/src/index.css`, `web/src/App.tsx`, `tests/smoke/*` (if API calls change), `architecture.md` (0.3).
+**Hosted:** none.
+**Person checks on production:** a learner goes through a test course built with the V1 editor (videos only) end to end in V2 screens: items, quiz checks, points, final test. Phone and desktop.
+**Rollback:** Vercel instant rollback to the P5 deploy.
+**Done when:** learners see only V2 screens; V1-built courses work in them.
+
+### P7 — Admin API (additive)
+
+**Goal:** every V2 admin endpoint works, while the V1 editor keeps working.
+**Read:** `architecture.md` 7.3, 9.6, 9.7, 9.12–9.14.
+
+**Steps**
+1. `POST /admin/courses` with `outline`; `PUT /admin/courses/:id` with category, cover, `build_step`.
+2. `PUT /admin/courses/:id/content` accepts **both** shapes during the transition: V1 `{ levels, final_questions }` and V2 `{ modules: [{ title, goal, items, questions }], final_questions }` (every item kind and question type, sizes from 9.10).
+3. `GET /admin/courses/:id` adds modules with items, goals, answer keys for the new types; `GET /admin/courses/:id/preview`.
+4. Publish checks (9.13) for V2 content; V1 content keeps its current checks until P9.
+5. Duplicate copies items, goals, cover, file references and new question fields.
+6. Results: tracking, report, stats and CSV add modules cleared, items done, first-time rates, partial credit (fields added; V1 fields kept until P8).
+7. Smoke tests for all of it.
+
+**Files:** `server/admin/routes/courses.ts` (likely split: `content.ts`, `publish.ts`), `server/admin/routes/tracking.ts`, `web/src/api/adminApi.ts`, `tests/smoke/*`, `architecture.md` (0.3).
+**Hosted:** none.
+**Person checks on production:** the V1 editor still saves and publishes a draft.
+**Rollback:** revert.
+**Done when:** a full V2 course (every item kind and question type) can be created, saved, previewed, published, duplicated and reported on through the API in the smoke tests.
+
+### P8 — Admin screens switch to V2
+
+**Goal:** admins use V2: Manage courses, Create course (4 steps), results.
+**Read:** `architecture.md` 8, 9.13, 9.14, and the mockups only as a reference.
+
+**Steps**
+1. Add `@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities` (approved 1 Dec); `npm audit` stays 0.
+2. Manage courses (`/admin`): tiles, tabs, search, columns, Continue building / Results.
+3. Create course (`/admin/create`, `/admin/courses/:id/build?step=N`): Basics (start modes, cover upload with resizing), Modules & content (outline, drag, Move to module, every item kind, PDF upload), Quizzes & final test (seven editors, Import questions with tags and the Copy format guide, learner preview), Review & publish (pass mark, checks with links).
+4. Preview as learner (`/admin/courses/:id/preview`), published-course summary (`/admin/courses/:id`).
+5. Results and report pages show the V2 fields.
+6. Navigation: Create course, Manage courses, Users. The V1 `CourseEditor` route goes away in the same push; its code is deleted in P9.
+
+**Files:** `web/src/pages/admin/*` (new `builder/`), `web/src/components/*`, `web/src/api/adminApi.ts`, `web/package.json`, `web/package-lock.json`, `architecture.md` (0.3).
+**Hosted:** none.
+**Person checks on production:** build a small course with every item kind and question type, preview it, publish it, assign it, take it as a learner, check results and CSV.
+**Rollback:** Vercel instant rollback to the P7 deploy.
+**Done when:** admins only see V2 screens and can build every kind of content.
+
+### P9 — Clean-up and full regression
+
+**Goal:** no V1-only code left, docs describe what is built, everything re-checked.
+**Read:** `architecture.md` 0.3, 6.2 checklist, 10, 11.
+
+**Steps**
+1. Migration `<timestamp>_v2_cleanup.sql`: `level_cleared` without the V1 `level_quiz_attempts` branch; drop `submit_level_quiz` and `level_passed` (once no code calls them). `level_quiz_attempts` stays as history (6.1.1).
+2. Remove V1 code: `POST /levels/:id/quiz`, the V1 shape of `PUT /admin/courses/:id/content`, V1 publish checks, V1 result fields, `CourseEditor.tsx`, the old quiz page parts, unused API client functions and types.
+3. Drop the backup schemas from P2 and P3 (after asking).
+4. Docs: `architecture.md` rewritten wherever it still describes V1 (0.3 emptied; 9.8's V1 paragraph removed; 13.1 kept as history); `README.md`; `AGENTS.md` read-first box says V2 is built.
+5. Full regression: every smoke test, the RLS checklist (6.2), the edge cases (11) by hand, every page on desktop and phone, production runtime errors, `npm audit` 0.
+
+**Files:** the migration, `server/*`, `web/src/*`, `tests/smoke/*`, `architecture.md`, `README.md`, `AGENTS.md`.
+**Hosted:** after the push and with OK: apply the clean-up migration; drop backup schemas.
+**Person checks on production:** the whole learner and admin journey once more.
+**Rollback:** revert code; the migration is only applied after the code that no longer needs the V1 parts is live.
+**Done when:** 0.3 is empty, all checks and the regression pass.
+
+### P10 — Pilot content and launch
+
+**Goal:** the real course is live and the pilot can start.
+**Read:** `architecture.md` 1, 13.3.
+
+**Steps**
+1. The team gives the content for *Workplace Communication* (video links, PDFs, readings, questions); questions can be pasted with Import questions. The agent helps build and check it in the builder; no transcript feature.
+2. **Reminder for Darshan:** once one proper V2 test course works end to end, decide on clearing the old test courses ("Email Etiquettes", "email 2", "Workplace Communication" (V1), "test 3", "test4") and their test enrollments. Nothing is deleted without his OK.
+3. Test round: 4–5 people take the course on production; fix what they find (each fix its own commit).
+4. Pilot go-live items still open stay as decided: test data fully cleared, test sign-in off everywhere, WorkOS Production keys and DPA **after** the pilot; the database is unpaused by hand if needed.
+
+**Files:** content only (through the app); fixes as needed; `progress.md`; this plan.
+**Hosted:** course data through the app; any data clearing only with OK.
+**Done when:** the course is published, the test round passed, and the team says the pilot starts.

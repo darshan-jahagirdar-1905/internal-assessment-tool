@@ -12,10 +12,10 @@ Instructions for any AI coding agent working in this repository. Read this whole
 >
 > - **V1 is built and live** (4–16 Nov 2026): sign-in, courses as levels of YouTube videos with level quizzes, a final test, the admin builder and results.
 > - **V2 is being built now** (decided 1 Dec 2026): modules holding videos, PDFs, readings and links; seven question types; module quizzes checked one question at a time; learner points and ranks; a 4-step Create course builder; private file storage.
-> - **`architecture.md` describes V2.** Its section 0 says how to read it, section 0.3 lists every place where today's code is still V1, and section 13.2 is the V2 step plan with each step's status.
-> - **Build V2 only in the order of `architecture.md` 13.2, and each step only when a person asks for it.** When fixing V1 code that no V2 step has changed yet, keep to V1 behaviour (0.3) and don't half-build V2 inside the fix.
+> - **`architecture.md` describes V2** (the design). Its section 0 says how to read it, and section 0.3 lists every place where today's code is still V1.
+> - **`v2_execution_plan.md` is the build plan:** phases P0–P10, **one phase per session**, started with the session prompt in its section 3. It holds each phase's status and a session log. Build only the phase a person asks for, in order. When fixing V1 code that no phase has changed yet, keep to V1 behaviour (0.3) and don't half-build V2 inside the fix.
 > - **"Level" and "Module" are the same thing:** `levels`, `level_id` and `/levels/...` in the database, API and code; "Module" on every screen.
-> - **The pilot** (60–80 employees) comes after V2. **V3** is HRMS integration, later.
+> - **V2 is the pilot** (60–80 employees). **V3** is HRMS integration, later.
 > - `CLAUDE.md` only contains `@AGENTS.md`, which loads this file. Put every agent instruction here, never in `CLAUDE.md`.
 
 ---
@@ -24,12 +24,13 @@ Instructions for any AI coding agent working in this repository. Read this whole
 
 An internal learning platform. Employees sign in with their company email, enroll in courses (or are assigned them), work through each course's modules (items in order, then a module quiz), then take the final test and see only their score. They earn points and ranks along the way. Admins build courses in a 4-step Create course section, assign them by email, and track progress and results. See the box above for what is built (V1) and what is being built (V2).
 
-The repo keeps **two docs**, and both must stay accurate:
+The repo keeps **three docs**, and all must stay accurate:
 
 | Doc | What it holds | When it changes |
 |---|---|---|
-| `architecture.md` | The V2 design (source of truth), with a short summary of V1 as built and where the code still differs (section 0.3) | When the design changes (only after the person agrees, section 5), and when a V2 step ships (its status in 13.2 and its rows in 0.3) |
+| `architecture.md` | The V2 design (source of truth), with a short summary of V1 as built and where the code still differs (section 0.3) | When the design changes (only after the person agrees, section 5), and when a phase of `v2_execution_plan.md` ships (its rows in 0.3) |
 | `progress.md` | A log of every change: who did what, and when. The V2 log on top takes all new rows; the V1 log below is closed | In **every** commit (section 7) |
+| `v2_execution_plan.md` | The V2 build plan: phases P0–P10, status, session log, the session prompt | At the end of every phase (section 7) |
 
 `architecture.md` is the source of truth. If a task conflicts with it or goes beyond it, stop and ask.
 
@@ -58,7 +59,7 @@ If the committing person's email is blank, ask for it once and add it to this ta
 1. Run `git status`. If there are uncommitted changes you didn't make, leave them alone and mention them. Never discard, stash or overwrite someone else's work.
 2. Make sure you start from the latest `main`: run `git fetch origin main`, and if `main` has moved, bring it in with `git pull --rebase origin main` (only your unpushed commits are replayed). If this fails because of uncommitted changes, tell the person instead of forcing it.
 3. Read the latest rows of the **V2 log** in `progress.md`, so you know what changed recently.
-4. Read `architecture.md` section 0 (versions, what is still V1, the step plan), then the sections that relate to the task.
+4. Read `architecture.md` section 0 (versions, what is still V1), then the sections that relate to the task. For V2 work, read `v2_execution_plan.md` sections 1–5 (status, decisions, session prompt, rules, starting point) and the phase you were asked to do; confirm the previous phase is Done.
 
 ---
 
@@ -76,7 +77,7 @@ If the committing person's email is blank, ask for it once and add it to this ta
 10. **Schema changes are new migration files.** Never edit a migration that has already been applied or committed.
 11. **Secrets never go in the repo or in the cloud session's environment variables.** Server secrets (`DATABASE_URL`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and from V2 `SUPABASE_SECRET_KEY`) live in Vercel environment variables without a `VITE_` prefix, set by a person. The frontend needs no environment variables. `.env*` files stay in `.gitignore`, except `.env.example`. The repo is public.
 12. **Published courses are read-only, except the pass mark.** Other changes go through "duplicate as new draft". Pass/fail is computed from the score and the course's current pass mark, never stored.
-13. **Test sign-in never works in production.** It needs `TEST_SIGNIN=on` and a non-production deployment. Before the pilot, the test data is cleared and test sign-in is turned off everywhere (one Supabase project).
+13. **Test sign-in never works in production.** It needs `TEST_SIGNIN=on` and a non-production deployment. Clearing all test data and turning test sign-in off everywhere happen after the pilot (one Supabase project; `architecture.md` 13.3).
 14. **Sign-in sessions stay server-side.** WorkOS tokens never reach the browser (only the encrypted HttpOnly cookie), only allowed company domains get a session, and every non-GET API request must pass the `Origin` check.
 
 ---
@@ -149,9 +150,9 @@ Add one row for **every** commit, however small, at the **top** of the **V2 log*
 - **Date:** today's date (run `date +%F`).
 - **Who:** the person committing (asked in section 6).
 - **Area:** one of `db`, `api`, `admin-ui`, `take-ui`, `email`, `csv`, `docs`, `setup`.
-- **What changed:** one plain sentence about what now works or is different, not how it was coded. Name the V2 step (for example "V2-1") when the commit belongs to one. Add "Next:" or "Known issue:" only if it matters to the others.
+- **What changed:** one plain sentence about what now works or is different, not how it was coded. Name the plan phase (for example "P2") when the commit belongs to one. Add "Next:" or "Known issue:" only if it matters to the others.
 
-When a commit finishes a V2 step, also update that step's status in `architecture.md` 13.2 and remove its rows from 0.3, in the same commit.
+When a commit finishes a phase, also update `v2_execution_plan.md` (status table and session log) and remove the phase's rows from `architecture.md` 0.3, in the same commit.
 
 If you write `progress.md` before asking who is committing, fill in the name after they answer, before committing.
 
@@ -181,7 +182,7 @@ supabase db reset                    # re-apply all migrations locally (wipes LO
 
 **Migrations on Supabase are applied through the Supabase connector**, which records its own version numbers (not the file timestamps). Don't run `supabase db push` against the hosted project: the CLI wouldn't recognise the applied migrations and would try to run them again.
 
-**Hosted Supabase and Vercel:** use the Supabase and Vercel connectors. Ask before any change (section 5). Resend and other integrations are written in code, not used through connectors. Supabase is used only as the database, plus (from V2-2) private Storage buckets for cover images and PDFs. Vercel's project root is the repo root: it builds `web/` and serves the API from `api/`.
+**Hosted Supabase and Vercel:** use the Supabase and Vercel connectors. Ask before any change (section 5). Resend and other integrations are written in code, not used through connectors. Supabase is used only as the database, plus (from P4) private Storage buckets for cover images and PDFs. Vercel's project root is the repo root: it builds `web/` and serves the API from `api/`.
 
 **Cloud sessions:** the Supabase CLI isn't pre-installed, but it runs through npx: `npx -y supabase@2.48.3 ...`. `supabase start` / `db reset` still need Docker. If a check below needs a tool that isn't available, say which check you couldn't run instead of skipping it silently.
 

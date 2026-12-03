@@ -12,14 +12,14 @@
 |---|---|---|
 | **V1** | Sign-in, courses as levels of YouTube videos with level quizzes, a final test, admin builder, results | **Built and live** (4–16 Nov 2026). Summary in 0.3 |
 | **V2** | Modules with mixed content (videos, PDF slides and documents, readings, links), seven question types, module quizzes checked one question at a time, learner points, a 4-step Create course builder, file storage | **Being built now** (decided 1 Dec 2026). **This document describes V2** |
-| **Pilot** | The first release to 60–80 employees | After V2 is built and tested (13.3) |
+| **Pilot** | **V2 itself**, released to 60–80 employees | When V2 is built and the test round passes (plan phase P10) |
 | **V3** | HRMS integration | Later (section 15) |
 
 ### 0.2 How to use this document
 
 - **This document is the V2 design and the source of truth.** Sections 1–15 describe the platform as it will be once V2 is built.
-- **The code is still V1 until each V2 step ships.** 0.3 lists every place where today's code differs from this document, and which V2 step changes it. When fixing existing code that no V2 step has touched yet, follow 0.3 and the code; don't half-build V2 inside a fix.
-- **V2 is built step by step** (13.2), in order, and **each step only when a person asks for it**. When a step ships, update its row in 13.2 and remove its rows from 0.3.
+- **The code is still V1 until each V2 phase ships.** 0.3 lists every place where today's code differs from this document, and which phase of `v2_execution_plan.md` changes it. When fixing existing code that no phase has touched yet, follow 0.3 and the code; don't half-build V2 inside a fix.
+- **V2 is built phase by phase** following **`v2_execution_plan.md`** (phases P0–P10, one per session), in order, and **each phase only when a person asks for it**. The plan holds the status of every phase and a session log. When a phase ships, update its status there and remove its rows from 0.3.
 - **Naming:** "level" in the database, API paths and code (`levels`, `level_id`, `/levels/:id/quiz`); **"Module"** on every screen. They are the same thing.
 - Section numbers stay stable because code comments and committed migrations refer to them (for example "architecture.md 9.1").
 
@@ -29,16 +29,16 @@ V1 is on production at https://internal-assessment-tool.vercel.app (last V1 comm
 
 | Area | V1 code today | V2 (this document) | Changed by |
 |---|---|---|---|
-| Module content | Videos only, ordered by `videos.position` across the whole course | Items of five kinds, ordered per module (9.9) | V2-1, V2-3, V2-4 |
-| Module quiz | Answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong | One question at a time, fix and re-check until right (9.8) | V2-1, V2-3, V2-4 |
-| Question types | `single` and `multiple` only | Seven types (9.10) | V2-1 onwards |
-| Final-test scoring | Whole points, all-or-nothing per question | Partial credit for match pairs and order the steps (9.3) | V2-1 |
-| Points and ranks | None | 9.11 | V2-1, V2-3, V2-4 |
-| Files | None; Supabase is used only as the database | Private Supabase Storage buckets (9.12) | V2-2 |
-| Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`); legacy `PUT /admin/courses/:id/videos` and `/questions` still exist | Create course, 4 steps (9.13) | V2-5, V2-6 |
-| Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | V2-6 |
-| Results | Level quiz tries, first-try passes, average tries; CSV column "Levels passed" | Modules cleared, % right first time (7.3, 9.6) | V2-5, V2-6 |
-| Screen wording | "Level" | "Module" | V2-4, V2-6 |
+| Module content | Videos only, ordered by `videos.position` across the whole course | Items of five kinds, ordered per module (9.9) | P2, P3, P5, P6 |
+| Module quiz | Answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong | One question at a time, fix and re-check until right (9.8) | P3, P5, P6 (V1 parts removed in P9) |
+| Question types | `single` and `multiple` only | Seven types (9.10) | P2 onwards |
+| Final-test scoring | Whole points, all-or-nothing per question | Partial credit for match pairs and order the steps (9.3) | P3 |
+| Points and ranks | None | 9.11 | P2, P3, P5, P6 |
+| Files | None; Supabase is used only as the database | Private Supabase Storage buckets (9.12) | P4 |
+| Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`); legacy `PUT /admin/courses/:id/videos` and `/questions` still exist | Create course, 4 steps (9.13) | P1, P7, P8 |
+| Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
+| Results | Level quiz tries, first-try passes, average tries; CSV column "Levels passed" | Modules cleared, % right first time (7.3, 9.6) | P7, P8 |
+| Screen wording | "Level" | "Module" | P6, P8 |
 
 **Known V1 issues:**
 - The free Supabase plan pauses the database after about a week without activity. The daily Vercel Cron call to `/api/health` did not prevent a pause around 30 Nov 2026. For now a developer unpauses the project in the Supabase dashboard when it happens; a lasting fix is decided before the pilot (13.3).
@@ -58,11 +58,11 @@ An internal learning platform. Employees sign in with their company email, see a
 
 Learners earn **points** for what they finish and climb **ranks**. They see their final-test score, never pass/fail. Admins build courses in a guided **Create course** section, assign them by email, and track progress and results.
 
-The first course is *Workplace Communication* (five modules: speaking clearly, email, Microsoft Teams chat, meetings and video calls, listening and feedback, then a final test), rebuilt in V2 (step V2-7).
+The first course is *Workplace Communication* (five modules: speaking clearly, email, Microsoft Teams chat, meetings and video calls, listening and feedback, then a final test), rebuilt in V2 (plan phase P10).
 
 Why V2: a product review with senior management on 23 Nov 2026 found V1 too simple for learners (YouTube plus multiple choice) and course creation too automated. They asked for course creation as its own section, more than videos inside a module, more answer types, and points. The UI mockups from that review were a reference only; this document is what the team agreed on 1 Dec 2026.
 
-### In scope (pilot, after V2)
+### In scope (V2, the pilot)
 
 - Sign-in with the company email through **WorkOS AuthKit** (a 6-digit code by email; section 4.3)
 - Course catalog, self-enrollment, and admin assignment by email
@@ -98,11 +98,11 @@ Why V2: a product review with senior management on 23 Nov 2026 found V1 too simp
 | Look | Plain CSS matched to the Transfunnel HRMS brand (teal gradient nav bar, white cards on light grey), font Exo 2 from Google Fonts, inline line icons | Theme variables in `web/src/index.css`; shared blocks in `web/src/components/`. No UI or icon packages |
 | API | Node + TypeScript, built with Hono, running as Vercel Functions | Same domain as the site, under `/api/*`. Zod validates every request body |
 | Database | Supabase managed Postgres | RLS on every table, no direct browser access, no Supabase Data API, Realtime or `supabase-js` |
-| File storage | Supabase Storage, private buckets (from V2-2) | Cover images and PDFs. The browser reaches a file only through a short-lived signed URL the API creates (9.12). The API calls the Storage REST API with `fetch` (no package) |
+| File storage | Supabase Storage, private buckets (from P4) | Cover images and PDFs. The browser reaches a file only through a short-lived signed URL the API creates (9.12). The API calls the Storage REST API with `fetch` (no package) |
 | Database driver | `postgres` (postgres.js) over Supabase's connection pooler | Plain SQL; works with any Postgres host |
 | Sign-in | WorkOS AuthKit, Magic Auth only (`@workos-inc/node` in the API) | WorkOS hosts the sign-in page and emails the codes from its own domain, so no DNS is needed. Behind one "who is this?" step in the API |
 | Video | YouTube embedded player (IFrame Player API, `youtube-nocookie.com`) | Watch progress is read from the player |
-| Hosting | Vercel (one project, one domain), function region `bom1` (Mumbai) | Same region as the database. Hobby plan for now (decision, 4 Nov 2026); Vercel's terms limit Hobby to non-commercial use, a known risk to revisit before wider rollout |
+| Hosting | Vercel (one project, one domain), function region `bom1` (Mumbai) | Same region as the database. Hobby plan (decisions, 4 Nov and 2 Dec 2026): it is an internal, non-commercial tool, which Hobby's terms allow |
 | Migrations | Supabase CLI (`supabase/migrations/`) | Plain SQL files |
 
 ### Dependencies (approved)
@@ -115,7 +115,7 @@ Why V2: a product review with senior management on 23 Nov 2026 found V1 too simp
 | `@workos-inc/node` | API | WorkOS sign-in |
 | `@hono/node-server`, `tsx` | API, dev only | Run the API locally |
 | `react`, `react-dom`, `react-router-dom`, `vite`, `typescript`, `eslint` | Frontend | Installed |
-| `@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities` | Frontend | Drag-and-drop ordering in the course builder (approved 1 Dec 2026; added in step V2-6). Works with mouse, touch and keyboard |
+| `@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities` | Frontend | Drag-and-drop ordering in the course builder (approved 1 Dec 2026; added in phase P8). Works with mouse, touch and keyboard |
 
 Any other package needs approval first (`AGENTS.md` section 5).
 
@@ -132,10 +132,10 @@ Any other package needs approval first (`AGENTS.md` section 5).
 | `WORKOS_CLIENT_ID` | Vercel, server only | WorkOS client id (`client_…`) |
 | `WORKOS_COOKIE_PASSWORD` | Vercel, server only, Sensitive | 32+ random characters; encrypts the session cookie |
 | `TEST_SIGNIN` | Vercel **Preview only**, and local | `on` enables test sign-in (section 4.2). Ignored in production |
-| `SUPABASE_URL` | Vercel, server only (from V2-2) | The Supabase project URL, for the Storage API |
-| `SUPABASE_SECRET_KEY` | Vercel, server only, Sensitive (from V2-2) | A Supabase secret API key, used only by the API to create signed Storage URLs. Full project access, like `DATABASE_URL` |
+| `SUPABASE_URL` | Vercel, server only (from P4) | The Supabase project URL, for the Storage API |
+| `SUPABASE_SECRET_KEY` | Vercel, server only, Sensitive (from P4) | A Supabase secret API key, used only by the API to create signed Storage URLs. Full project access, like `DATABASE_URL` |
 
-All server variables are set by a person in Vercel, never pasted in chat or committed. `ADMIN_PASSWORD`, `SUPABASE_SECRET`, `PUBLISHABLE_KEY` and `PROJECT_URL` also exist in Vercel and are unused (decision, 4 Nov 2026); before adding the two Storage variables in V2-2, check whether `PROJECT_URL` and `SUPABASE_SECRET` already hold the right values.
+All server variables are set by a person in Vercel, never pasted in chat or committed. `ADMIN_PASSWORD`, `SUPABASE_SECRET`, `PUBLISHABLE_KEY` and `PROJECT_URL` also exist in Vercel and are unused (decision, 4 Nov 2026); before adding the two Storage variables in P4, check whether `PROJECT_URL` and `SUPABASE_SECRET` already hold the right values.
 
 The frontend needs **no** environment variables. Anything prefixed `VITE_` is bundled into the browser, so never give a server variable a `VITE_` prefix.
 
@@ -191,7 +191,7 @@ So the team can build and test everything without WorkOS. Until the pilot goes l
 - **Enabled only when both are true:** `TEST_SIGNIN = on`, and the deployment is not production (`VERCEL_ENV` is `preview`, or the app is running locally). In production it is off whatever the variables say.
 - The sign-in page offers "Test sign-in": enter an allowed email address. The browser keeps it in `sessionStorage` and sends it on every API call as the `x-test-user` header; `identity.ts` loads (or creates) that user. There is no test-sign-in route and no cookie.
 - Preview deployments are behind Vercel login (Standard Protection), so only the team can reach them.
-- **Known risk:** previews and production share one database, so test sign-in can act as any user on preview. That is acceptable only while there is no real data. **Decision: one Supabase project.** Before the pilot, the test data is cleared and `TEST_SIGNIN` is turned off everywhere; the same project then becomes the live database.
+- **Known risk:** previews and production share one database, so test sign-in can act as any user on preview. That is acceptable only while there is no real data. **Decision: one Supabase project.** Test sign-in never works in production. During the pilot the old test data stays; once one proper V2 test course exists (phase P10), Darshan decides on clearing the old test courses. Clearing all test data and turning `TEST_SIGNIN` off everywhere happen **after the pilot** (decision, 2 Dec 2026).
 
 ### 4.3 Real sign-in: WorkOS AuthKit
 
@@ -223,7 +223,7 @@ The session cookie lasts up to 30 days in the browser; the WorkOS session length
 - Because the session is a cookie, every non-GET API request must carry an `Origin` header whose host matches the host the request was sent to (the site's own domain), or it is refused (protection against cross-site requests), on top of `SameSite=Lax`.
 - Roles live in our `users` table, not in WorkOS.
 - WorkOS may create its own user record for someone outside the allowed domains before our callback refuses them. They get no access to our app; such records can be deleted in the WorkOS dashboard.
-- WorkOS stores names and emails, likely in the US. Confirm this is acceptable before the pilot (13.3).
+- WorkOS stores names and emails, likely in the US. Confirm this, and accept WorkOS's DPA, after the pilot (decision, 2 Dec 2026).
 
 **WorkOS dashboard setup (done 6 Nov 2026, Staging environment)**
 
@@ -272,7 +272,7 @@ users ──┐                                   ┌──< levels (modules) �
         │        └──< points_ledger (also → users)
 point_values (one row per kind of award)
 activity_log (references users / courses / enrollments by id)
-level_quiz_attempts (V1 only; no new rows once V2-3 ships)
+level_quiz_attempts (V1 only; no new rows once P6 ships)
 ```
 
 ### 6.1 Schema
@@ -381,7 +381,7 @@ create table video_progress (
   primary key (enrollment_id, video_id)
 );
 
--- V1 level-quiz tries (whole quiz per try). No new rows once V2-3 ships; kept for history.
+-- V1 level-quiz tries (whole quiz per try). No new rows once P6 ships; kept for history.
 create table level_quiz_attempts (
   id              uuid primary key default gen_random_uuid(),
   enrollment_id   uuid not null references enrollments(id),
@@ -444,7 +444,7 @@ V1 migrations (never edit them):
 - `20261105120000_foreign_key_indexes.sql`.
 - `20261116100000_levels_and_level_quizzes.sql`: `levels`, `level_quiz_attempts`, `level_id` columns, `level_passed`, `submit_level_quiz`, and the level rules in `record_video_progress`, `start_attempt` and `submit_attempt`.
 
-#### 6.1.2 V2 changes (new migrations in step V2-1)
+#### 6.1.2 V2 changes (new migrations in phases P2 and P3)
 
 V2 runs before the pilot, on test data only, so its migration also moves existing rows into the new tables (every existing video gets a lesson in its current order). It is still a **new** migration file; V1 migrations are never edited.
 
@@ -583,7 +583,7 @@ revoke execute on function start_attempt(uuid) from public, anon, authenticated;
 -- repeat for every function. No grant is needed: the API connects as the owner role.
 ```
 
-**Storage (from V2-2):** the three buckets (6.3) are private and have **no policies** on `storage.objects`, so the anon and authenticated keys can't list, read or write any file. Files are reached only through signed URLs that the API creates with `SUPABASE_SECRET_KEY`.
+**Storage (from P4):** the three buckets (6.3) are private and have **no policies** on `storage.objects`, so the anon and authenticated keys can't list, read or write any file. Files are reached only through signed URLs that the API creates with `SUPABASE_SECRET_KEY`.
 
 #### RLS verification checklist (run before every release)
 
@@ -599,7 +599,7 @@ revoke execute on function start_attempt(uuid) from public, anon, authenticated;
 - [ ] Signing in with an email outside `ALLOWED_EMAIL_DOMAINS` creates no session.
 - [ ] A POST to the API from another origin is refused.
 
-### 6.3 File storage buckets (from V2-2)
+### 6.3 File storage buckets (from P4)
 
 | Bucket | Holds | Allowed types | Max size |
 |---|---|---|---|
@@ -623,7 +623,7 @@ One Hono app (`server/app.ts`), run on Vercel through a single entry file, `api/
 - Learner routes **never** return the answer key in any form (`options.is_correct`, `options.match_text`, correct option ids, the correct order, accepted blanks), `answers.is_correct`, `answers.points_awarded`, the final test's pass/fail or `courses.pass_percentage` (9.4).
 - The site and the API share one domain, so no CORS headers are sent. Every non-GET request must have an `Origin` matching the site's own host (`server/lib/origin.ts`).
 
-In the tables below, **V2 new** and **V2 changed** mark what step V2-3 (learner) and V2-5 (admin) build; unmarked routes are built and stay as they are.
+In the tables below, **V2 new** and **V2 changed** mark what phases P5 (learner) and P7 (admin) build; unmarked routes are built and stay as they are.
 
 ### 7.1 Public
 
@@ -654,7 +654,7 @@ In the tables below, **V2 new** and **V2 changed** mark what step V2-3 (learner)
 | `POST /lessons/:id/done` | **V2 new.** "Mark as done" for an opened, non-video item. Idempotent. Returns `{ done, points_earned }` |
 | `GET /levels/:id/quiz` | **V2 changed.** A module quiz I can take (earlier modules cleared, this module's items done): the questions in my shuffled order, each with its type, text and what to answer (9.10: options, right-hand choices or steps, all shuffled; **no answer key**), and whether it is solved; whether the module is cleared (then the quiz is practice) and the next module |
 | `POST /levels/:id/quiz/check` | **V2 new.** Body: `{ question_id, response }` (shapes in 9.10). Checks one question (9.8). Returns `{ correct, parts, points_earned, module_cleared }`, never the correct answer |
-| `POST /levels/:id/quiz` | **V1 only.** Whole-quiz try; removed in V2-3 |
+| `POST /levels/:id/quiz` | **V1 only.** Whole-quiz try; no screen uses it after P6; removed in P9 |
 | `POST /courses/:id/attempt` | Start the final test, or return the open attempt. Refused unless every module is cleared and attempts remain |
 | `GET /attempts/:id` | Final-test questions (all types, options shuffled; **no answer key**) and my saved answers |
 | `PUT /attempts/:id/answers` | Body: `{ question_id, selected_option_ids?, response? }` (**V2:** `response` for match pairs, order the steps and fill the blank). Upserts one answer. Refused once the attempt is submitted or past the due date, if an option or step isn't from that question, or if a single-answer question gets more than one option |
@@ -676,7 +676,7 @@ Every route checks that the course, item, question or attempt belongs to an enro
 | `GET /courses/:id/files/:bucket/:name` | **V2 new.** Redirect to a signed URL for one of the course's files, for the builder and the preview |
 | `POST /videos/check` | Body: `{ url }`. Returns the YouTube id and title, and whether the video can be embedded |
 | `PUT /courses/:id/content` | **V2 changed.** Body: `{ modules: [{ title, goal, items[], questions[] }], final_questions[] }`. Replaces the whole path in one transaction (draft only): modules in order, each module's items in order (with video durations, uploaded file paths, reading text, link addresses) and quiz questions of any type, and the final test. The builder saves through this |
-| `PUT /courses/:id/videos`, `PUT /courses/:id/questions` | **V1 only.** Legacy; removed in V2-5 |
+| `PUT /courses/:id/videos`, `PUT /courses/:id/questions` | **V1 only.** Unused by any screen; removed in P1 |
 | `GET /courses/:id/preview` | **V2 new.** The course as a learner would see it (the learner shape of 7.2), everything unlocked, nothing recorded. The preview checks answers in the browser with the admin's own copy of the key |
 | `POST /courses/:id/publish` | Validate (9.13) and lock |
 | `POST /courses/:id/duplicate` | Copy as a new draft: modules, items, questions, cover and file references (the files themselves are shared). The only way to change a published course |
@@ -830,7 +830,7 @@ V1 (16 Nov 2026) made courses a Duolingo-like path of levels. V2 (1 Dec 2026) re
 - Questions come in a shuffled order per learner; options, right-hand choices and steps are reshuffled every time a question is shown again.
 - Leaving and coming back keeps solved questions solved.
 - After clearing, the quiz can be taken again as **practice**: answers are checked the same way, nothing is stored and nothing is earned.
-- **V1 (until V2-3):** the whole quiz is answered, then checked once by `submit_level_quiz`; all correct in one try passes, otherwise the learner sees which questions were wrong and retries the whole quiz (`level_quiz_attempts`).
+- **V1 (until P6; its code is removed in P9):** the whole quiz is answered, then checked once by `submit_level_quiz`; all correct in one try passes, otherwise the learner sees which questions were wrong and retries the whole quiz (`level_quiz_attempts`).
 
 ### 9.9 Items and when they are done (V2)
 
@@ -930,7 +930,7 @@ Points are for learners only, a game-like layer. They never affect scores, pass/
    - a type picker for the seven types and an editor for each (match pairs: left and right columns with + Add pair; order the steps: steps in the correct order; fill the blank: the sentence with `___` and the accepted answers);
    - a learner preview of the question being edited.
 
-   The question import box comes back later, after a separate discussion (today's box handles single and multiple choice only).
+   **Import questions** (decided 2 Dec 2026): paste plain text into a box, see a preview, then add the questions to the quiz being edited (9.14).
 4. **Review & publish.** The pass mark (default 70%), then every publish check below with a link to the step and item that fixes it, then **Publish**.
 
 **Publish checks**
@@ -947,6 +947,61 @@ Points are for learners only, a game-like layer. They never affect scores, pass/
   - option, pair and step counts are in range;
   - fill the blank has its `___` and 1–5 accepted answers.
 
+
+### 9.14 Import questions (V2)
+
+Decided 2 Dec 2026. Admins can paste questions as plain text instead of typing them one field at a time. The text can be written anywhere: Google Docs, Word, an email, a review doc. The app has no AI and no transcript-to-questions feature; a **Copy format guide** button gives admins the format below to write by hand or to hand to a tool they already use.
+
+**Flow:** on step 3 of the builder, for a module quiz or the final test:
+1. **Import questions** opens a box. The admin pastes text and sees a **preview**: each question found, with its type, and every problem listed by question number (for example "Question 4: needs 3–6 pairs").
+2. **Add N questions** adds the questions without problems to the end of that quiz. Questions with problems are left out until the text is fixed.
+3. Added questions then appear in the normal editor, where they can be changed. They are saved with the course (`PUT /admin/courses/:id/content`); there is no separate import endpoint.
+
+**Format.** A question starts on a line with its number and a full stop (`1.`; `1)` also works, except inside an `[order]` question, where `1)` lines are its steps). An optional **tag** right after the number gives its type. Without a tag the V1 format applies: one option marked `(correct)` makes single choice, several make multiple choice.
+
+```
+1. What does email etiquette mean?
+A. Replying within an hour
+B. Using appropriate language (correct)
+C. Writing short emails
+
+2. [true/false] Teams chat is fine for a production outage.
+Answer: false
+
+3. [scenario] Your manager pings "quick call?" at 7 pm. What do you do?
+A. Ignore it until morning
+B. Reply with when you can talk (correct)
+C. Call back straight away
+
+4. [match] Match each situation to the best channel
+Production is down for a client = Teams call
+Weekly update to the client = Email
+Quick yes/no from a teammate = Teams chat
+
+5. [order] Put a status update in the right order
+1) What I finished
+2) What I'm doing next
+3) What is blocking me
+
+6. [blank] Reply to client emails within ___ hours.
+Answer: 24 | twenty-four
+```
+
+| Tag | Type | Lines after the question |
+|---|---|---|
+| none, `[single]` or `[multiple]` | Single or multiple choice | Options `A.` to `F.`; `(correct)` after each right one |
+| `[true/false]` | True/False | `Answer: true` or `Answer: false` |
+| `[scenario]` | Scenario | Options `A.` to `F.`, exactly one `(correct)` |
+| `[match]` | Match pairs | One pair per line: `left = right` |
+| `[order]` | Order the steps | Steps in the correct order, as `1)`, `2)`, … |
+| `[blank]` | Fill the blank | The question text holds `___`; `Answer:` lists 1–5 accepted answers separated by `\|` |
+
+- Tags ignore case and spaces (`[True / False]` works).
+- Headings, notes and blank lines are ignored. Bold markers and timestamps like `(0:47)` are removed, as today.
+- The preview applies the same rules as the editor and the publish checks (9.10, 9.13): option, pair and step counts, one correct answer where required, a `___` in fill-the-blank questions.
+- Inside an `[order]` question, `1)`, `2)`, … lines are its steps until the next line that starts a question with a full stop (`7.`).
+- Built in phase P8 by extending `web/src/pages/admin/parseImport.ts`; no new package.
+
 ---
 
 ## 10. Security summary
@@ -959,7 +1014,7 @@ Points are for learners only, a game-like layer. They never affect scores, pass/
 | Secrets | `DATABASE_URL`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD` and `SUPABASE_SECRET_KEY` only in Vercel server variables; the frontend has none; the repo is public |
 | Sign-in | WorkOS Magic Auth codes; company domains only; encrypted HttpOnly `SameSite=Lax` session cookie; `state` checked on callback; `Origin` checked on every non-GET request |
 | Identity | One `getCurrentUser()` step on every request; learners only ever see their own data; admin routes need `role = 'admin'` |
-| Test sign-in | Local (and preview) only; never in production; turned off everywhere, and test data cleared, before the pilot |
+| Test sign-in | Local (and preview) only; never in production; turned off everywhere, and test data cleared, after the pilot |
 | Answer key | Never returned to learners in any form (correct options, matches, order, accepted blanks); all marking runs in the database |
 | Results | Learners see their final-test score only; module-quiz checks show only which parts of their own answer are right (9.4, 9.8) |
 | Points | Awarded only by database functions, once per source (unique key); never sent by the browser |
@@ -1021,6 +1076,8 @@ Items marked *(V2)* are added by the V2 steps.
 ├── CLAUDE.md                     # one line, "@AGENTS.md": makes Claude Code load AGENTS.md. Nothing else goes here
 ├── architecture.md               # this document
 ├── progress.md                   # log of every change: V2 log, then the V1 log
+├── v2_execution_plan.md          # the V2 build plan: phases P0–P10, status, session log, session prompt
+├── tests/smoke/                  # (P1) API smoke tests, Node's built-in test runner, run locally and in CI
 ├── web/                          # React + Vite frontend
 │   └── src/
 │       ├── pages/
@@ -1064,8 +1121,8 @@ Everyone works across all areas; anyone can pick up any step.
 
 1. **Until the pilot goes live, commits go straight to `main`** (no pull requests), each after its checks pass and with a row in `progress.md`. Every push deploys to production. Changes to migrations, `server/lib/identity.ts`, `server/auth/` or the learner routes: ask whether a teammate should look at the diff before pushing. After the pilot goes live, the team returns to branches and pull requests. Commit and progress rules are in `AGENTS.md`.
 2. Hosted migrations and Storage settings are applied only from an up-to-date `main`, after the commit that needs them is pushed, and after asking. Anyone on the team can apply them.
-3. **One Supabase project** (decision, 4 Nov 2026). It holds test data while we build; before the pilot the test data is cleared, test sign-in is turned off, and it becomes the live database.
-4. V2 steps are built **in the order of 13.2**, each only when a person asks for it, and each is committed and pushed on its own.
+3. **One Supabase project** (decision, 4 Nov 2026). It holds test data while we build and becomes the live database for the pilot; old test courses are cleared once one proper V2 test course exists (with Darshan's OK, phase P10); everything else about test data and test sign-in waits until after the pilot.
+4. V2 is built **phase by phase following `v2_execution_plan.md`**, one phase per session, each only when a person asks for it, each committed and pushed on its own.
 
 ### 13.1 V1: done (4–16 Nov 2026)
 
@@ -1082,30 +1139,37 @@ Everyone works across all areas; anyone can pick up any step.
 | L1–L4 | Levels and level quizzes: database, learner API and screens, admin builder with the Import questions box, results | 16 Nov |
 | Keep-alive | Daily Vercel Cron call to `/api/health` (did not prevent a pause, 0.3) | 16 Nov |
 
-L5 (the *Workplace Communication* content) and the old step 10 (course content) are replaced by V2-7.
+L5 (the *Workplace Communication* content) and the old step 10 (course content) are replaced by plan phase P10.
 
 ### 13.2 V2: being built (decided 1 Dec 2026)
 
-| # | Step | Depends on | Status |
-|---|---|---|---|
-| V2-1 | Database: the 6.1.2 migration (moving existing videos into lessons), `open_lesson`, `complete_lesson`, `check_quiz_question`, updated `record_video_progress`, `start_attempt`, `submit_attempt` and `auto_submit_overdue` (new types, partial credit, points), function tests, RLS check | — | Not started |
-| V2-2 | Storage: the three buckets with their limits (6.3) and the two server variables (2), set on Supabase and Vercel by a person after asking; `server/lib/storage.ts` | — | Not started |
-| V2-3 | Learner API (7.2): items, open and done, per-question checks, points and ranks in `/me` and the course routes, new types in the final test; the V1 whole-quiz route removed | V2-1, V2-2 | Not started |
-| V2-4 | Learner UI (8): "Module" wording, dashboard and course page with points, item pages, module quiz one question at a time, final-test inputs for every type, points in the header | V2-3 | Not started |
-| V2-5 | Admin API (7.3): create with outline, build step, content with items and the new types, uploads, cover, preview, publish checks (9.13), Manage courses counts, results, report, stats and CSV changes; legacy routes removed | V2-1, V2-2 | Not started |
-| V2-6 | Admin UI (8): Manage courses, the 4-step Create course with `@dnd-kit`, editors for the seven question types, preview as learner, published-course summary | V2-5 | Not started |
-| V2-7 | Docs rewritten where they still describe V1 (0.3 emptied), a full regression pass, the *Workplace Communication* course rebuilt in V2 | V2-4, V2-6 | Not started |
+**`v2_execution_plan.md` is the build plan:** eleven phases (P0–P10), one per session, each with its steps, files, checks, hosted changes, rollback and done criteria, plus the status of every phase and a session log. The phases, in short:
 
-**Parked (decide later, not part of V2):** final point values and rank names (9.11 is a starting point); the question import box for the new types; minimum time or "every slide viewed" rules; a mid-module quick check; leaderboards, leagues, streaks; uploaded videos; Word or PowerPoint viewing; branching scenarios; more categories; a manager role and audience targeting (V3).
+| Phase | What |
+|---|---|
+| P0 | Tag `v1-final`; dependencies updated, Zod 4, **`npm audit` 0 warnings** |
+| P1 | Committed smoke tests run locally and in CI; unused V1 routes removed |
+| P2 | Database expand: new tables and columns (6.1.2), lessons from videos; V1 builder writes lessons |
+| P3 | Database functions: items, per-question checks, points, new types, partial credit (V1 behaviour unchanged) |
+| P4 | File storage: buckets, server variables, signed URLs |
+| P5 | Learner API, additive |
+| P6 | Learner screens switch to V2 |
+| P7 | Admin API, additive |
+| P8 | Admin screens switch to V2 (Manage courses, Create course, results) |
+| P9 | Clean-up of V1 paths, docs rewritten, full regression |
+| P10 | The real course, clearing old test courses (with OK), test round: the pilot starts |
 
-### 13.3 Pilot go-live (after V2)
+**Parked (decide later, not part of V2):** final point values and rank names (9.11 is a starting point); minimum time or "every slide viewed" rules; a mid-module quick check; leaderboards, leagues, streaks; uploaded videos; Word or PowerPoint viewing; branching scenarios; more categories; a manager role and audience targeting (V3).
 
-1. A test round: 4–5 people run the whole journey on production.
-2. Make sure the database is active and decide a lasting fix for pausing (0.3).
-3. Clear the test data, turn `TEST_SIGNIN` off, switch WorkOS to the Production keys and settings (4.3).
-4. Accept WorkOS's DPA and add a line to an internal notice.
-5. Run the RLS checklist (6.2) and the edge cases (11).
-6. The pilot with 60–80 people.
+### 13.3 Pilot (V2) go-live and after (decided 2 Dec 2026)
+
+**Before the pilot** (plan phases P9 and P10):
+1. The app is built first, then a test round: 4–5 people run the whole journey on production.
+2. The RLS checklist (6.2) and the edge cases (11) after V2 is built (P9).
+3. Once one proper V2 test course exists, Darshan decides on clearing the old test courses (P10).
+4. The database is unpaused by hand whenever it pauses (0.3).
+
+**After the pilot:** clear all remaining test data, turn `TEST_SIGNIN` off everywhere, switch WorkOS to the Production keys and settings (4.3), accept WorkOS's DPA and add a line to an internal notice. Vercel stays on Hobby.
 
 ---
 
@@ -1119,7 +1183,7 @@ L5 (the *Workplace Communication* content) and the old step 10 (course content) 
 - Leaderboards, leagues, streaks and badges
 - Free-text answers, question pools, branching scenarios, hints
 - Cleaning up unused files in Storage
-- Everything listed as parked in 13.2
+- Everything listed as parked in 13.2 and in `v2_execution_plan.md` section 2
 
 ---
 
