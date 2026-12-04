@@ -65,7 +65,7 @@ Fill in the phase number (for example P0). If the previous phase isn't "Done" in
 
 ### 4.1 Rules
 1. **Every push leaves the live site fully working**, for V1 screens and for whatever V2 parts are live. If a phase can't be split safely, stop and ask.
-2. **Database changes in three moves:** expand (add only), switch (code uses the new parts), clean up (remove old parts later, never in the same push). Code pushed before a migration is applied must work with both the old and the new schema.
+2. **Database changes in three moves:** expand (add only), switch (code uses the new parts), clean up (remove old parts later, never in the same push). Code pushed before a migration is applied must work with both the old and the new schema. So a migration and the code that needs it never share a push: push and apply the migration first (`AGENTS.md` hard rule 15; P2 broke this, see the session log).
 3. **Migrations:** a new file per change, never an edit to a committed one. Applied to Supabase only after the commit is pushed, from an up-to-date `main`, with the person's OK, and after the backup in 4.4.
 4. **New screens sit beside the old ones** until they are complete; the menu or route switches in one push.
 5. **Learner responses never contain the answer key** in any form (AGENTS.md rule 6). Every new learner endpoint gets a smoke-test assertion for this.
