@@ -79,6 +79,7 @@ If the committing person's email is blank, ask for it once and add it to this ta
 12. **Published courses are read-only, except the pass mark.** Other changes go through "duplicate as new draft". Pass/fail is computed from the score and the course's current pass mark, never stored.
 13. **Test sign-in never works in production.** It needs `TEST_SIGNIN=on` and a non-production deployment. Clearing all test data and turning test sign-in off everywhere happen after the pilot (one Supabase project; `architecture.md` 13.3).
 14. **Sign-in sessions stay server-side.** WorkOS tokens never reach the browser (only the encrypted HttpOnly cookie), only allowed company domains get a session, and every non-GET API request must pass the `Origin` check.
+15. **Never push code that needs a migration in the same commit as that migration.** A push deploys straight away, but the migration is applied only afterwards (section 5), so push the migration first, apply it, then push the code that uses it (or make the code work with and without it).
 
 ---
 
