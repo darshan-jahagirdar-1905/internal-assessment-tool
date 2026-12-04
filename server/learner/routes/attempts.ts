@@ -11,7 +11,7 @@ import type { AppEnv } from '../../lib/identity.js'
 // the pass mark (AGENTS.md rule 6). Every attempt is checked to belong to an
 // enrollment of the signed-in user (rule 7).
 
-const START_REFUSALS = new Set(['course_not_open', 'past_due', 'videos_not_done', 'no_attempts_left'])
+const START_REFUSALS = new Set(['course_not_open', 'past_due', 'videos_not_done', 'levels_not_passed', 'no_attempts_left'])
 const SUBMIT_REFUSALS = new Set(['bad_answers', 'question_not_in_course', 'option_not_in_question'])
 
 const answerSchema = z.object({
