@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import {
-  addLesson, addQuestion, admin, learner, ledgerTotal, lessonsOf, publishedCourse, rightAnswer, setDueAt, startApi,
+  addLesson, addQuestion, admin, finishLevels, learner, ledgerTotal, lessonsOf, publishedCourse, rightAnswer, setDueAt, startApi,
   stopApi, watchVideo, wrongAnswer, type Client, type Json, type V2Question,
 } from './helpers.js'
 import { storage } from './storage-stub.js'
@@ -216,15 +216,40 @@ test('module quiz: my own fixed order, no answer key in any form, solved state',
   // The accepted blanks never appear anywhere in the response.
   const text = JSON.stringify(first)
   assert.ok(!text.includes(ACCEPTED) && !text.includes('listening actively'))
-  // Steps are shuffled: six fetches all in the correct order would be a
-  // 1 in 24^6 chance.
+  // Steps are reshuffled every time and never come in the correct order
+  // (1 in 24 for four steps if that weren't enforced).
   const correct = order.options.map((o) => o.id).join()
-  const orders: string[] = []
-  for (let i = 0; i < 6; i += 1) {
+  const orders = new Set<string>()
+  for (let i = 0; i < 40; i += 1) {
     const quiz = await me.expect(200, 'GET', `/levels/${levelId(0)}/quiz`)
-    orders.push(quiz.questions.find((q: Json) => q.id === order.id).options.map((o: Json) => o.id).join())
+    const got = quiz.questions.find((q: Json) => q.id === order.id).options.map((o: Json) => o.id).join()
+    assert.notEqual(got, correct, 'steps never come in the correct order')
+    orders.add(got)
   }
-  assert.ok(orders.some((o) => o !== correct), 'steps never come in the correct order')
+  assert.ok(orders.size > 1, 'steps are reshuffled')
+})
+
+// With two steps a plain shuffle shows the correct order half the time, so 30
+// fetches each of a module quiz and of the final test catch any slip.
+test('order the steps: never in the correct order, even with two steps', async () => {
+  const other = await publishedCourse(await admin('v2-order-admin'), 'V2 order')
+  const learnerB = learner('v2-order-learner')
+  await learnerB.expect(200, 'POST', `/courses/${other.id}/enroll`)
+  // Passed with V1 tries first, so the two-step questions don't block the path.
+  await finishLevels(learnerB, other)
+  const twoSteps = [{ text: 'First' }, { text: 'Second' }]
+  const inQuiz = await addQuestion(other.id, other.levels[0].id, 'ordering', 'Two steps.', twoSteps)
+  const inTest = await addQuestion(other.id, null, 'ordering', 'Final: two steps.', twoSteps)
+
+  const { attempt_id } = await learnerB.expect(200, 'POST', `/courses/${other.id}/attempt`)
+  for (const [q, path] of [[inQuiz, `/levels/${other.levels[0].id}/quiz`], [inTest, `/attempts/${attempt_id}`]] as const) {
+    const correct = q.options.map((o) => o.id).join()
+    for (let i = 0; i < 30; i += 1) {
+      const body = await learnerB.expect(200, 'GET', path)
+      const got = body.questions.find((x: Json) => x.id === q.id).options.map((o: Json) => o.id).join()
+      assert.notEqual(got, correct, `${path}: steps never come in the correct order`)
+    }
+  }
 })
 
 test('module quiz: refused checks', async () => {

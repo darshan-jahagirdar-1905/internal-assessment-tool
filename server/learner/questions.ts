@@ -7,7 +7,8 @@ import type postgres from 'postgres'
 //   without is_correct;
 // - match pairs: the left items (option id, text) and, separately, the
 //   distinct right-hand texts, not linked to any id;
-// - order the steps: the steps (option id, text), never in position order;
+// - order the steps: the steps (option id, text), never in the correct
+//   (position) order: a shuffle that lands on it is shuffled again;
 // - fill the blank: the sentence only (the accepted answers are options, so
 //   no options are sent).
 // Options, right-hand texts and steps are reshuffled every time.
@@ -49,7 +50,7 @@ export async function learnerQuestions(
   const rows = await db<Row[]>`
     select q.id, q.position, q.text, q.type,
       case when q.type = 'fill_blank' then '[]'::json
-           else coalesce((select json_agg(json_build_object('id', o.id, 'text', o.text))
+           else coalesce((select json_agg(json_build_object('id', o.id, 'text', o.text) order by o.position)
                           from options o where o.question_id = q.id), '[]'::json) end as options,
       case when q.type = 'matching'
            then (select json_agg(distinct o.match_text) from options o
@@ -58,9 +59,19 @@ export async function learnerQuestions(
     order by ${order}`
   return rows.map(({ choices, ...q }) => ({
     ...q,
-    options: shuffled(q.options),
+    options: q.type === 'ordering' ? shuffledSteps(q.options) : shuffled(q.options),
     ...(q.type === 'matching' ? { choices: shuffled(choices ?? []) } : {}),
   }))
+}
+
+// Steps arrive in position order (the correct order); with two or more, a
+// shuffle that keeps that order is shuffled again, so the correct order is
+// never shown.
+function shuffledSteps<T extends { id: string }>(steps: readonly T[]): T[] {
+  const correct = steps.map((s) => s.id).join()
+  let out = shuffled(steps)
+  while (steps.length > 1 && out.map((s) => s.id).join() === correct) out = shuffled(steps)
+  return out
 }
 
 export const CHOICE_TYPES: ReadonlySet<string> = new Set(['single', 'multiple', 'true_false', 'scenario'])
