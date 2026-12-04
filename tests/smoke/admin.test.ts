@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import {
-  admin, email, finishLevels, learner, publishedCourse, rightAnswer, sampleContent, setFullName, startApi, stopApi,
-  videoId, wrongAnswer, type Client, type Json,
+  admin, email, finishLevels, learner, lessonCount, lessonProblems, publishedCourse, rightAnswer, sampleContent,
+  setFullName, startApi, stopApi, videoId, wrongAnswer, type Client, type Json,
 } from './helpers.js'
 
 let boss: Client
@@ -42,6 +42,16 @@ test('create a draft, edit its details, save content', async () => {
 
   const reread = await boss.expect(200, 'GET', `/admin/courses/${draft.id}`)
   assert.deepEqual(reread.levels.map((l: Json) => l.title), ['Basics', 'Next steps'])
+
+  // V2 lessons stay in step with the videos the V1 builder saves (P2).
+  assert.deepEqual(await lessonProblems(draft.id), [])
+  assert.equal(await lessonCount(draft.id), 3)
+  const smaller = sampleContent()
+  smaller.levels[0].videos.reverse()
+  smaller.levels.pop()
+  await boss.expect(200, 'PUT', `/admin/courses/${draft.id}/content`, smaller)
+  assert.deepEqual(await lessonProblems(draft.id), [])
+  assert.equal(await lessonCount(draft.id), 2, 'saving again replaces the old lessons')
 })
 
 test('publish checks list what is missing', async () => {
@@ -145,6 +155,9 @@ test('assign, tracking, report, stats, CSV and the pass mark', async () => {
   assert.equal(report.attempts.length, 1)
   assert.equal(report.attempts[0].passed, true)
   assert.deepEqual(report.attempts[0].answers.map((a: Json) => a.is_correct), [true, true, false])
+  // Numbers, not strings, also once P3 makes these columns decimal (the report casts them).
+  assert.deepEqual([report.attempts[0].score_points, report.attempts[0].max_points], [2, 3])
+  assert.deepEqual(report.attempts[0].answers.map((a: Json) => a.points_awarded), [1, 1, 0])
 
   let stats = await boss.expect(200, 'GET', `/admin/courses/${course.id}/stats`)
   assert.deepEqual(
@@ -189,6 +202,8 @@ test('duplicate copies levels, videos and questions as a new draft', async () =>
     final: c.questions.map((q: Json) => [q.text, q.type, q.options.map((o: Json) => [o.text, o.is_correct])]),
   })
   assert.deepEqual(shape(copy), shape(course))
+  assert.deepEqual(await lessonProblems(copy.id), [], 'the copy gets a lesson for every copied video')
+  assert.equal(await lessonCount(copy.id), 3)
   // The copy is editable; the original is untouched.
   await boss.expect(200, 'PUT', `/admin/courses/${copy.id}/content`, sampleContent())
   assert.equal((await boss.expect(200, 'GET', `/admin/courses/${course.id}`)).status, 'published')

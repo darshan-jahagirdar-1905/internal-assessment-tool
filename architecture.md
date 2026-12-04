@@ -29,11 +29,11 @@ V1 is on production at https://internal-assessment-tool.vercel.app (last V1 comm
 
 | Area | V1 code today | V2 (this document) | Changed by |
 |---|---|---|---|
-| Module content | Videos only, ordered by `videos.position` across the whole course | Items of five kinds, ordered per module (9.9) | P2, P3, P5, P6 |
+| Module content | Videos only, ordered by `videos.position` across the whole course. Since P2 the `lessons` table exists and the V1 builder writes one video lesson per video, but nothing reads lessons yet | Items of five kinds, ordered per module (9.9) | P3, P5, P6 |
 | Module quiz | Answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong | One question at a time, fix and re-check until right (9.8) | P3, P5, P6 (V1 parts removed in P9) |
-| Question types | `single` and `multiple` only | Seven types (9.10) | P2 onwards |
+| Question types | `single` and `multiple` only (since P2 the database accepts all seven, with `options.match_text` and `answers.response`; nothing writes them yet) | Seven types (9.10) | P3 onwards |
 | Final-test scoring | Whole points, all-or-nothing per question | Partial credit for match pairs and order the steps (9.3) | P3 |
-| Points and ranks | None | 9.11 | P2, P3, P5, P6 |
+| Points and ranks | Tables only (`point_values` with its six rows, empty `points_ledger`, since P2); nothing awards points | 9.11 | P3, P5, P6 |
 | Files | None; Supabase is used only as the database | Private Supabase Storage buckets (9.12) | P4 |
 | Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`) | Create course, 4 steps (9.13) | P7, P8 |
 | Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
@@ -446,6 +446,9 @@ V1 migrations (never edit them):
 #### 6.1.2 V2 changes (new migrations in phases P2 and P3)
 
 V2 runs before the pilot, on test data only, so its migration also moves existing rows into the new tables (every existing video gets a lesson in its current order). It is still a **new** migration file; V1 migrations are never edited.
+
+- **P2: `20261204100000_v2_expand.sql`** adds everything below **except** the two `numeric(6,2)` type changes, and backfills one `kind = 'video'` lesson per existing video (`position` = its order inside its level). It also adds indexes on `lesson_progress (lesson_id)`, `quiz_checks (question_id)` and `points_ledger (enrollment_id)`, and `quiz_checks.check_no >= 1`. Until P6, the V1 builder (`PUT /admin/courses/:id/content`, duplicate) writes a lesson for every video it writes, so lessons stay in step with videos. The admin report already casts `score_points`, `max_points` and `points_awarded` to `float8`, so it works before and after the type change.
+- **P3** changes `answers.points_awarded` and `attempts.score_points` to `numeric(6,2)`, together with the functions.
 
 ```sql
 -- Courses: builder step, category, cover image

@@ -246,6 +246,45 @@ begin
   assert (select count(*) from activity_log where action = 'video.completed') = 4, 'four video.completed events';
   assert (select count(*) from activity_log where action = 'attempt.submitted') = 3, 'three attempt.submitted events';
 
+  -- V2 expand (P2, architecture.md 6.1.2). Lessons are added here the way the
+  -- V1 builder now adds them; the migration's backfill is checked when it is
+  -- applied (v2_execution_plan.md session log).
+  insert into lessons (course_id, level_id, position, kind, title, video_id)
+  select v.course_id, v.level_id, row_number() over (partition by v.level_id order by v.position), 'video', v.title, v.id
+  from videos v where not exists (select 1 from lessons l where l.video_id = v.id);
+  assert (select count(*) from videos v where (select count(*) from lessons l where l.video_id = v.id) <> 1) = 0,
+    'every video has exactly one lesson';
+  assert (select count(*) from lessons where position <> 1 and level_id = l3a) = 0, 'level 1 of course 3: one lesson at position 1';
+  failed := false;
+  begin insert into lessons (course_id, level_id, position, kind, title) values (c3_id, l3a, 9, 'video', 'no video');
+  exception when check_violation then failed := true; end;
+  assert failed, 'a video lesson needs its video';
+  failed := false;
+  begin insert into lessons (course_id, level_id, position, kind, title, body, url) values (c3_id, l3a, 9, 'reading', 'R', 'text', 'https://x.test');
+  exception when check_violation then failed := true; end;
+  assert failed, 'a reading has a body and nothing else';
+  failed := false;
+  begin insert into lessons (course_id, level_id, position, kind, title, url) values (c3_id, l3a, 9, 'link', 'L', 'javascript:alert(1)');
+  exception when check_violation then failed := true; end;
+  assert failed, 'links must be http(s)';
+  -- Deleting a video or a level deletes its lessons (on a fresh course with no progress).
+  insert into courses (title, pass_percentage) values ('Lessons course', 60) returning id into c2_id;
+  insert into levels (course_id, position, title) values (c2_id, 1, 'M1') returning id into l1;
+  insert into videos (course_id, level_id, position, title, youtube_video_id, duration_seconds) values (c2_id, l1, 1, 'LV1', 'ddd', 20) returning id into v1;
+  insert into lessons (course_id, level_id, position, kind, title, video_id) values (c2_id, l1, 1, 'video', 'LV1', v1);
+  insert into lessons (course_id, level_id, position, kind, title, url) values (c2_id, l1, 2, 'link', 'L', 'https://example.com');
+  delete from videos where id = v1;
+  assert not exists (select 1 from lessons where video_id = v1), 'deleting a video deletes its lesson';
+  delete from levels where id = l1;
+  assert not exists (select 1 from lessons where level_id = l1), 'deleting a level deletes its lessons';
+  assert (select count(*) from point_values) = 6 and (select sum(points) from point_values) = 100, 'six point values (10+5+10+5+20+50)';
+  insert into questions (course_id, position, text, type) values (c3_id, 99, 'Order these', 'ordering');
+  insert into points_ledger (user_id, enrollment_id, source_kind, source_id, points) values (u_id, e3_id, 'lesson', v3b, 10);
+  failed := false;
+  begin insert into points_ledger (user_id, enrollment_id, source_kind, source_id, points) values (u_id, e3_id, 'lesson', v3b, 10);
+  exception when unique_violation then failed := true; end;
+  assert failed, 'each thing pays once';
+
   raise notice 'All function tests passed';
 end $$;
 

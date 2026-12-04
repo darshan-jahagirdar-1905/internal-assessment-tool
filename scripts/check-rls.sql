@@ -43,6 +43,19 @@ begin
     problems := problems || format(E'\n  %s can execute %s', r.rolname, r.fn);
   end loop;
 
+  -- 5. Every expected table exists (the checks above only see tables that do).
+  --    V2 tables from P2 (architecture.md 6.1.2); add new tables here.
+  for r in
+    select t.name from unnest(array[
+      'users', 'courses', 'levels', 'videos', 'questions', 'options', 'enrollments', 'video_progress',
+      'level_quiz_attempts', 'attempts', 'answers', 'activity_log',
+      'lessons', 'lesson_progress', 'quiz_checks', 'point_values', 'points_ledger'
+    ]) as t(name)
+    where to_regclass(format('public.%I', t.name)) is null
+  loop
+    problems := problems || format(E'\n  Table %s is missing', r.name);
+  end loop;
+
   if problems <> '' then
     raise exception 'RLS check failed:%', problems;
   end if;

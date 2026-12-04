@@ -8,6 +8,7 @@ Every change to this repo gets one row, newest first, in the same commit as the 
 
 | Date | Who | Area | What changed |
 |---|---|---|---|
+| 2026-12-04 | Darshan | db | P2 (code): a new migration adds the V2 tables (lessons, lesson progress, quiz checks, point values, points ledger) and columns, accepts all seven question types, and turns every existing video into a lesson; the V1 course editor and duplicate now write a lesson for every video, and the admin report reads scores in a way that keeps working when they become decimals. Nothing changes for users. Next: apply the migration on Supabase (with OK and a backup), then close P2 |
 | 2026-12-04 | Darshan | docs | P1 is closed: CI passed with the smoke tests, the production deploy of `d736cd3` is Ready and Darshan's production check passed, recorded in `v2_execution_plan.md`. Next: P2 |
 | 2026-12-04 | Darshan | setup | P1 done: 32 smoke tests in `tests/smoke/` walk the learner, admin and security flows through the real API against a local database (`npm run test:smoke`, about 5 seconds), and CI now runs them on every push; the unused `PUT /admin/courses/:id/videos` and `/questions` routes are removed. Next: P2 |
 | 2026-12-04 | Darshan | api | Starting the final test after watching every video but before passing the last level's quiz now answers 409 `levels_not_passed` instead of a 500 server error (found by the P1 smoke tests; the screens never offered Start in that state) |

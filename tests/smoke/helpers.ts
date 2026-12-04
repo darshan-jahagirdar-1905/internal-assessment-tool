@@ -178,6 +178,32 @@ export async function setFullName(user: string, fullName: string): Promise<void>
   await db`update users set full_name = ${fullName} where email = ${user}`
 }
 
+// V2 lessons (architecture.md 6.1.2): while the V1 builder is in use, a
+// course's lessons must be exactly its videos, numbered 1..n inside each level
+// in video order. Returns the problems found (none when in step).
+export async function lessonProblems(courseId: string): Promise<string[]> {
+  const rows = await db<{ video_id: string | null; title: string | null; problem: string }[]>`
+    with expected as (
+      select v.id as video_id, v.level_id, v.title,
+             row_number() over (partition by v.level_id order by v.position)::int as position
+      from videos v where v.course_id = ${courseId}
+    )
+    select coalesce(e.video_id, l.video_id) as video_id, coalesce(e.title, l.title) as title,
+      case when l.id is null then 'video has no lesson'
+           when e.video_id is null then 'lesson has no video of this course'
+           else 'lesson differs from its video' end as problem
+    from expected e
+    full join (select * from lessons where course_id = ${courseId}) l on l.video_id = e.video_id
+    where l.id is null or e.video_id is null
+       or l.kind <> 'video' or l.level_id <> e.level_id or l.position <> e.position or l.title <> e.title`
+  return rows.map((r) => `${r.title ?? r.video_id}: ${r.problem}`)
+}
+
+export async function lessonCount(courseId: string): Promise<number> {
+  const [row] = await db<{ n: number }[]>`select count(*)::int as n from lessons where course_id = ${courseId}`
+  return row.n
+}
+
 // --- Courses ----------------------------------------------------------------
 
 type OptionIn = { text: string; is_correct: boolean }

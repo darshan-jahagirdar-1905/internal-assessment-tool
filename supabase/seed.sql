@@ -22,7 +22,11 @@ with course as (
   select lvl.course_id, lvl.id, v.position, v.title, v.yt, v.secs from lvl,
     (values (1, 'Writing clear subject lines', 'SAMPLE_VIDEO_1', 180),
             (2, 'Reply-all and CC etiquette',  'SAMPLE_VIDEO_2', 240)) as v(position, title, yt, secs)
-  returning id
+  returning id, course_id, level_id, position, title
+), lessons_for_vids as (
+  -- V2: every video is also a lesson, in its order inside its level
+  insert into lessons (course_id, level_id, position, kind, title, video_id)
+  select course_id, level_id, position, 'video', title, id from vids
 ), q as (
   insert into questions (course_id, position, text, type)
   select id, v.position, v.text, v.type from course,

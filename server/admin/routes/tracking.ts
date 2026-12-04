@@ -189,12 +189,12 @@ tracking.get('/enrollments/:id/report', async (c) => {
 
   const attempts = await sql()`
     select a.id, a.attempt_no, a.status, a.submit_reason, a.started_at, a.submitted_at,
-      a.score_points, a.max_points, a.score_pct::float8 as score_pct,
+      a.score_points::float8 as score_points, a.max_points::float8 as max_points, a.score_pct::float8 as score_pct,
       case when a.max_points is null then null
            else a.score_points * 100 >= ${course.pass_percentage} * a.max_points end as passed,
       (select coalesce(json_agg(json_build_object(
           'question_id', q.id, 'position', q.position, 'text', q.text, 'type', q.type, 'points', q.points,
-          'is_correct', ans.is_correct, 'points_awarded', ans.points_awarded,
+          'is_correct', ans.is_correct, 'points_awarded', ans.points_awarded::float8,
           'options', (select json_agg(json_build_object(
               'id', o.id, 'text', o.text, 'is_correct', o.is_correct,
               'selected', coalesce(o.id = any(ans.selected_option_ids), false)) order by o.position)

@@ -217,11 +217,16 @@ courses.put('/courses/:id/content', async (c) => {
     for (const [li, level] of body.levels.entries()) {
       const [row] = await tx<{ id: string }[]>`
         insert into levels (course_id, position, title) values (${id}, ${li + 1}, ${level.title}) returning id`
-      for (const v of level.videos) {
+      for (const [vi, v] of level.videos.entries()) {
         videoPosition += 1
-        await tx`
+        const [video] = await tx<{ id: string }[]>`
           insert into videos (course_id, level_id, position, title, youtube_video_id, duration_seconds)
-          values (${id}, ${row.id}, ${videoPosition}, ${v.title}, ${v.youtube_video_id}, ${v.duration_seconds})`
+          values (${id}, ${row.id}, ${videoPosition}, ${v.title}, ${v.youtube_video_id}, ${v.duration_seconds})
+          returning id`
+        // V2 orders a module's items by lessons (architecture.md 6.1.2); keep them in step.
+        await tx`
+          insert into lessons (course_id, level_id, position, kind, title, video_id)
+          values (${id}, ${row.id}, ${vi + 1}, 'video', ${v.title}, ${video.id})`
       }
       for (const q of level.questions) await insertQuestion(q, row.id)
     }
@@ -262,6 +267,12 @@ courses.post('/courses/:id/duplicate', async (c) => {
       from videos v join levels ol on ol.id = v.level_id
       join levels nl on nl.course_id = ${copy.id} and nl.position = ol.position
       where v.course_id = ${id}`
+    // One lesson per copied video, in its order inside its level (architecture.md 6.1.2).
+    await tx`
+      insert into lessons (course_id, level_id, position, kind, title, video_id)
+      select v.course_id, v.level_id,
+             row_number() over (partition by v.level_id order by v.position), 'video', v.title, v.id
+      from videos v where v.course_id = ${copy.id}`
     const questions = await tx<{ id: string; position: number; text: string; type: string; points: number; level_id: string | null }[]>`
       select q.id, q.position, q.text, q.type, q.points, nl.id as level_id
       from questions q
