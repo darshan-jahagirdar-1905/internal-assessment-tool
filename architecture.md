@@ -25,14 +25,14 @@
 
 ### 0.3 V1 as built: where the code still differs from this document
 
-V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Since P4 the private Storage buckets (6.3) and the file routes (`POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`, `GET /courses/:id/cover`) are live on the server; no screen uses them until P7 and P8 save covers and file items. Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
+V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Since P4 the private Storage buckets (6.3) and the file routes (`POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`, `GET /courses/:id/cover`) are live on the server; no screen uses them until P7 and P8 save covers and file items. Since P5 **every V2 learner route in 7.2 is live** (items, module-quiz checks, points and ranks, the new question types in the final test), beside the V1 fields the screens still use; no screen calls the V2 parts until P6. Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
 
 | Area | V1 code today | V2 (this document) | Changed by |
 |---|---|---|---|
-| Module content | Videos only on screen. Since P2 the V1 builder writes one video lesson per video; since P3 the database functions lock and finish items by lesson order (`lesson_locked`, `item_done`, `open_lesson`, `complete_lesson`), but no API route or screen uses lessons yet | Items of five kinds, ordered per module (9.9) | P5, P6 |
-| Module quiz | Answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong. Since P3 the database has `check_quiz_question` and `level_cleared` (which also counts a V1 passed try), but no route calls it yet | One question at a time, fix and re-check until right (9.8) | P5, P6 (V1 parts removed in P9) |
-| Question types | `single` and `multiple` only on screen and in the API. Since P3 the database checks and scores all seven (`mark_answer`), but nothing writes the new types yet | Seven types (9.10) | P5, P7 |
-| Points and ranks | Since P3 the database functions award points (videos, items, module-quiz checks, module bonus, final test, course bonus; the V1 level quiz pays nothing), but no screen shows them | 9.11 | P5, P6 |
+| Module content | Videos only on screen. Since P2 the V1 builder writes one video lesson per video; since P3 the database locks and finishes items by lesson order; since P5 the learner API serves items (`POST /lessons/:id/open`, `/done`, items on the course page), but no screen uses them yet | Items of five kinds, ordered per module (9.9) | P6 |
+| Module quiz | On screen: answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong. Since P5 `POST /levels/:id/quiz/check` (one question at a time) is live, but no screen calls it; `GET /levels/:id/quiz` still answers `videos_not_done` (not `items_not_done`) when items are left, for the V1 quiz page | One question at a time, fix and re-check until right (9.8) | P6 (V1 parts removed in P9) |
+| Question types | `single` and `multiple` only on screen and in the admin API. Since P3 the database checks and scores all seven; since P5 the learner API serves and accepts all seven (no answer key), but the admin API can't write the new types yet | Seven types (9.10) | P7 |
+| Points and ranks | Since P3 the database awards points (the V1 level quiz pays nothing); since P5 the learner API returns them (`GET /me`, course list and page, check, done, video progress, submit), but no screen shows them | 9.11 | P6 |
 | Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`) | Create course, 4 steps (9.13) | P7, P8 |
 | Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
 | Results | Level quiz tries, first-try passes, average tries; CSV column "Levels passed" | Modules cleared, % right first time (7.3, 9.6) | P7, P8 |
@@ -652,10 +652,10 @@ In the tables below, **V2 new** and **V2 changed** mark what phases P5 (learner)
 | `GET /courses/:id` | **V2 changed.** A published course (or one I'm enrolled in): points earned and available; modules in order, each with title, goal, unlocked, cleared, points, its items in order (id, kind, title, length or page count when known, done, unlocked, points; for videos also the video id and resume position) and its quiz (question count, solved count, unlocked, cleared); the final test (state: not enrolled / locked / available / in progress / completed / closed, question count, my score). Anything else answers 404 |
 | `POST /videos/:id/progress` | Body: `{ segments: int[], position: int }`. Records watched segments (9.1). Returns my progress for that video, and in V2 the points earned if this report completed it |
 | `POST /videos/:id/error` | Body: `{ code: int }`. The player couldn't play this video; logs `video.unavailable` with the YouTube error code (9.1) |
-| `POST /lessons/:id/open` | **V2 new.** For a slides, document, reading or link item that is unlocked: records "opened" and returns `{ kind, url }` (a signed URL valid about 10 minutes for PDFs, the web address for links) or `{ kind, body }` for readings. Refused for videos and locked items |
+| `POST /lessons/:id/open` | **V2 new.** For a slides, document, reading or link item that is unlocked: records "opened" and returns `{ kind, url }` (a signed URL valid about 10 minutes for PDFs, the web address for links) or `{ kind, body }` for readings, with `done` and `read_only`. Refused for videos and locked items. After the due date, or once the course is archived, an unlocked item still opens to view (`read_only: true`) but nothing is recorded (decided 4 Dec 2026, P5) |
 | `POST /lessons/:id/done` | **V2 new.** "Mark as done" for an opened, non-video item. Idempotent. Returns `{ done, points_earned }` |
 | `GET /levels/:id/quiz` | **V2 changed.** A module quiz I can take (earlier modules cleared, this module's items done): the questions in my shuffled order, each with its type, text and what to answer (9.10: options, right-hand choices or steps, all shuffled; **no answer key**), and whether it is solved; whether the module is cleared (then the quiz is practice) and the next module |
-| `POST /levels/:id/quiz/check` | **V2 new.** Body: `{ question_id, response }` (shapes in 9.10). Checks one question (9.8). Returns `{ correct, parts, points_earned, module_cleared }`, never the correct answer |
+| `POST /levels/:id/quiz/check` | **V2 new.** Body: `{ question_id, response }` (shapes in 9.10). Checks one question (9.8). Returns `{ correct, parts, points_earned, module_cleared, practice }`, never the correct answer |
 | `POST /levels/:id/quiz` | **V1 only.** Whole-quiz try; no screen uses it after P6; removed in P9 |
 | `POST /courses/:id/attempt` | Start the final test, or return the open attempt. Refused unless every module is cleared and attempts remain |
 | `GET /attempts/:id` | Final-test questions (all types, options shuffled; **no answer key**) and my saved answers |
@@ -794,7 +794,7 @@ Every final-test question is worth its `points` (the builder uses 1, so every qu
 
 ### 9.5 Due dates and auto-submit
 
-Due dates are optional. When set: after `due_at`, items, module quizzes and the final test are read-only and the learner sees their results only. An attempt left open at the due date is submitted automatically **on demand** with its saved answers (`submit_reason = 'due_date'`, points awarded as on a normal submit), by `auto_submit_overdue(course_id)`, which runs at the start of learner requests for that course and admin tracking, report, stats and export requests. No scheduled job.
+Due dates are optional. When set: after `due_at`, items, module quizzes and the final test are read-only and the learner sees their results only. Items they could reach still open to view, but opening is not recorded and Mark as done is refused (the same once a course is archived). An attempt left open at the due date is submitted automatically **on demand** with its saved answers (`submit_reason = 'due_date'`, points awarded as on a normal submit), by `auto_submit_overdue(course_id)`, which runs at the start of learner requests for that course and admin tracking, report, stats and export requests. No scheduled job.
 
 ### 9.6 Export
 
@@ -1094,6 +1094,7 @@ Items marked *(V2)* are added by the V2 steps.
 │   ├── auth/                     # signin, callback, signout
 │   ├── learner/
 │   │   ├── index.ts              # signed-in check, then routes to a handler
+│   │   ├── questions.ts          # (V2) questions as learners see them: no answer key, options shuffled
 │   │   └── routes/               # me, courses, videos, levels (module quizzes), attempts (final test); (V2) lessons
 │   ├── admin/
 │   │   ├── index.ts              # admin check, then routes to a handler

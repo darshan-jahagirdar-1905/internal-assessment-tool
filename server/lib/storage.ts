@@ -45,6 +45,12 @@ export function isCoverPath(path: string): boolean {
   return COVER_PATH.test(path)
 }
 
+// A stored slides or document path, picked the same way: "<course id>/<uuid>.pdf".
+const PDF_PATH = new RegExp(`^${UUID}/${UUID}\\.pdf$`)
+export function isPdfPath(path: string): boolean {
+  return PDF_PATH.test(path)
+}
+
 // Checks the type and size against 6.3 and picks the object path
 // "<course id>/<random uuid>.<ext>" (never the uploader's file name).
 export function newObjectPath(bucket: Bucket, courseId: string, contentType: string, size: number): string {

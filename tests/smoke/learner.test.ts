@@ -137,7 +137,7 @@ test('final test: start, resume, autosave, submit, double submit', async () => {
   await me.expect(200, 'PUT', `/attempts/${attempt_id}/answers`, wrongAnswer(f1))
   await me.expect(200, 'PUT', `/attempts/${attempt_id}/answers`, rightAnswer(f1))
   const saved = await me.expect(200, 'GET', `/attempts/${attempt_id}`)
-  assert.deepEqual(saved.answers, [rightAnswer(f1)])
+  assert.deepEqual(saved.answers, [{ ...rightAnswer(f1), response: null }])
   // Refused: an option from another question, two options on a single-choice question.
   const foreign = await me.put(`/attempts/${attempt_id}/answers`, { question_id: f1.id, selected_option_ids: [f2.options[0].id] })
   assert.equal(foreign.status, 422)
@@ -147,12 +147,13 @@ test('final test: start, resume, autosave, submit, double submit', async () => {
   assert.equal(two.status, 422)
   assert.equal(two.body.error, 'single_choice')
 
-  // Submit: 2 of 3 right. The learner gets the score only.
+  // Submit: 2 of 3 right. The learner gets the score and the points only:
+  // 67 for the final test (the score %, rounded) and the 50 completion bonus.
   const answers = [rightAnswer(f1), rightAnswer(f2), wrongAnswer(f3)]
   const result = await me.expect(200, 'POST', `/attempts/${attempt_id}/submit`, { answers })
-  assert.deepEqual(result, { score_pct: 66.67 })
+  assert.deepEqual(result, { score_pct: 66.67, points_earned: 117 })
   const twice = await me.expect(200, 'POST', `/attempts/${attempt_id}/submit`, { answers: [] })
-  assert.deepEqual(twice, { score_pct: 66.67 }, 'a second submit returns the stored score')
+  assert.deepEqual(twice, { score_pct: 66.67, points_earned: 117 }, 'a second submit returns the stored score')
 
   const late = await me.put(`/attempts/${attempt_id}/answers`, rightAnswer(f3))
   assert.equal(late.status, 409)

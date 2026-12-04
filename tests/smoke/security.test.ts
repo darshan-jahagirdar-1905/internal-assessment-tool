@@ -28,6 +28,9 @@ test('the leak check itself catches answer-key fields', () => {
   assert.deepEqual(learnerLeaks({ questions: [{ options: [{ id: 'x', is_correct: true }] }] }), ['questions.0.options.0.is_correct'])
   assert.deepEqual(learnerLeaks({ assessment: { passed: true } }), ['assessment.passed'])
   assert.deepEqual(learnerLeaks({ levels: [{ passed: true, quiz: { passed: false } }] }), [])
+  // match_text (the correct match) only inside the learner's own saved answer.
+  assert.deepEqual(learnerLeaks({ questions: [{ options: [{ id: 'x', match_text: 'y' }] }] }), ['questions.0.options.0.match_text'])
+  assert.deepEqual(learnerLeaks({ answers: [{ response: { pairs: [{ option_id: 'x', match_text: 'y' }] } }] }), [])
 })
 
 test('health needs no sign-in and says test sign-in is on', async () => {
@@ -41,6 +44,12 @@ test('signed-out requests are refused', async () => {
     const res = await anon.get(path)
     assert.equal(res.status, 401, path)
     assert.equal(res.body.error, 'not_signed_in')
+  }
+  // The V2 learner routes that change things (POST) are refused too.
+  const level = course.levels[0].id
+  for (const path of [`/lessons/${level}/open`, `/lessons/${level}/done`, `/levels/${level}/quiz/check`]) {
+    const res = await anon.post(path, {})
+    assert.equal(res.status, 401, path)
   }
   // Test sign-in only accepts the company domain.
   assert.equal((await new Client('someone@gmail.com').get('/me')).status, 401)
@@ -141,7 +150,7 @@ test('learners never get the answer key, the pass mark or the final test\'s pass
     for (const o of q.options) assert.deepEqual(Object.keys(o).sort(), ['id', 'text'])
   }
   const submitted = await owner.expect(200, 'POST', `/attempts/${ownerAttempt}/submit`, { answers: course.questions.map(rightAnswer) })
-  assert.deepEqual(submitted, { score_pct: 100 })
+  assert.deepEqual(submitted, { score_pct: 100, points_earned: 150 })
 })
 
 test('video progress is kept per learner', async () => {

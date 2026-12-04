@@ -102,8 +102,11 @@ export type Res = { status: number; body: Json; text: string; headers: Headers }
 type RequestOptions = { origin?: string | null }
 
 // Fields a learner response must never contain (AGENTS.md hard rule 6).
+// match_text is the correct right-hand side of a match pair (9.10); it may
+// only appear inside the learner's own saved answer ("response").
 const NEVER_FOR_LEARNERS = new Set([
   'is_correct', 'points_awarded', 'pass_percentage', 'score_points', 'max_points', 'correct_option_ids',
+  'match_text', 'accepted', 'accepted_answers', 'correct_order',
 ])
 
 // Every field in a learner response that would leak the answer key or the
@@ -115,7 +118,7 @@ export function learnerLeaks(value: unknown, path: string[] = []): string[] {
   const leaks: string[] = []
   for (const [key, child] of Object.entries(value)) {
     const here = [...path, key]
-    if (NEVER_FOR_LEARNERS.has(key)) leaks.push(here.join('.'))
+    if (NEVER_FOR_LEARNERS.has(key) && !(key === 'match_text' && path.includes('response'))) leaks.push(here.join('.'))
     if (key === 'passed' && !path.some((p) => p === 'levels' || p === 'quiz' || p === 'level-quiz')) leaks.push(here.join('.'))
     leaks.push(...learnerLeaks(child, here))
   }
@@ -227,6 +230,68 @@ export async function lessonCount(courseId: string): Promise<number> {
 export async function setScore(attemptId: string, questionId: string, pointsAwarded: number, scorePoints: number): Promise<void> {
   await db`update answers set points_awarded = ${pointsAwarded} where attempt_id = ${attemptId} and question_id = ${questionId}`
   await db`update attempts set score_points = ${scorePoints} where id = ${attemptId}`
+}
+
+// --- V2 content, written straight to the database -------------------------
+//
+// The admin API can't build slides, documents, readings, links or the new
+// question types until P7, so these add them to a course the way the builder
+// will store them (architecture.md 6.1.2, 9.10). Used on published courses:
+// the read-only rule (9.7) is the admin API's, not the database's.
+
+export type V2Option = { id: string; text: string; position: number; is_correct: boolean; match_text: string | null }
+export type V2Question = { id: string; type: string; options: V2Option[] }
+
+export async function addLesson(
+  courseId: string, levelId: string,
+  lesson: { kind: 'slides' | 'document' | 'reading' | 'link'; title: string; file_path?: string; url?: string; body?: string },
+): Promise<string> {
+  const [row] = await db<{ id: string }[]>`
+    insert into lessons (course_id, level_id, position, kind, title, file_path, url, body)
+    values (${courseId}, ${levelId},
+            (select coalesce(max(position), 0) + 1 from lessons where level_id = ${levelId}),
+            ${lesson.kind}, ${lesson.title}, ${lesson.file_path ?? null}, ${lesson.url ?? null}, ${lesson.body ?? null})
+    returning id`
+  return row.id
+}
+
+// options: in the correct order for 'ordering'; is_correct marks the right
+// choices and the accepted blanks; match_text the right-hand side of a pair.
+export async function addQuestion(
+  courseId: string, levelId: string | null, type: string, text: string,
+  options: { text: string; is_correct?: boolean; match_text?: string }[],
+): Promise<V2Question> {
+  const [q] = await db<{ id: string }[]>`
+    insert into questions (course_id, level_id, position, text, type, points)
+    values (${courseId}, ${levelId}, (select coalesce(max(position), 0) + 1 from questions where course_id = ${courseId}),
+            ${text}, ${type}, 1)
+    returning id`
+  const rows: V2Option[] = []
+  for (const [i, o] of options.entries()) {
+    const [row] = await db<V2Option[]>`
+      insert into options (question_id, position, text, is_correct, match_text)
+      values (${q.id}, ${i + 1}, ${o.text}, ${o.is_correct ?? false}, ${o.match_text ?? null})
+      returning id, text, position, is_correct, match_text`
+    rows.push(row)
+  }
+  return { id: q.id, type, options: rows }
+}
+
+export async function lessonsOf(courseId: string): Promise<{ id: string; level_id: string; kind: string; video_id: string | null }[]> {
+  return db<{ id: string; level_id: string; kind: string; video_id: string | null }[]>`
+    select l.id, l.level_id, l.kind, l.video_id from lessons l join levels m on m.id = l.level_id
+    where l.course_id = ${courseId} order by m.position, l.position`
+}
+
+export async function setDueAt(courseId: string, dueAt: Date | null): Promise<void> {
+  await db`update courses set due_at = ${dueAt} where id = ${courseId}`
+}
+
+export async function ledgerTotal(user: string): Promise<number> {
+  const [row] = await db<{ n: number }[]>`
+    select coalesce(sum(pl.points), 0)::int as n from points_ledger pl join users u on u.id = pl.user_id
+    where u.email = ${user}`
+  return row.n
 }
 
 // --- Courses ----------------------------------------------------------------

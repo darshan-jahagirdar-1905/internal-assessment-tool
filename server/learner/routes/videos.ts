@@ -32,9 +32,21 @@ videos.post('/videos/:id/progress', async (c) => {
   const body = await parseBody(c, progressSchema)
   const { enrollment_id } = await myEnrollmentFor(videoId, c.get('user').id)
   try {
+    // Points are paid inside record_video_progress, once per video (9.11).
+    // The report that completes the video says how many it earned.
+    const [before] = await sql()<{ completed: boolean }[]>`
+      select completed_at is not null as completed from video_progress
+      where enrollment_id = ${enrollment_id} and video_id = ${videoId}`
     const [p] = await sql()<{ watched_segments: number; total_segments: number; completed: boolean; last_position_seconds: number }[]>`
       select * from record_video_progress(${enrollment_id}, ${videoId}, ${body.segments}, ${body.position})`
-    return c.json({ ...p, watched_pct: Math.min(100, Math.round((p.watched_segments * 100) / p.total_segments)) })
+    let points_earned = 0
+    if (p.completed && !before?.completed) {
+      const [paid] = await sql()<{ points: number }[]>`
+        select pl.points from points_ledger pl join lessons l on l.id = pl.source_id
+        where pl.enrollment_id = ${enrollment_id} and pl.source_kind = 'lesson' and l.video_id = ${videoId}`
+      points_earned = paid?.points ?? 0
+    }
+    return c.json({ ...p, watched_pct: Math.min(100, Math.round((p.watched_segments * 100) / p.total_segments)), points_earned })
   } catch (err) {
     const message = err instanceof Error ? err.message : ''
     if (KNOWN_REFUSALS.has(message)) throw new HttpError(409, message)

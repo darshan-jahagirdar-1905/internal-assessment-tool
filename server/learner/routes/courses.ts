@@ -3,9 +3,11 @@ import { logActivity } from '../../lib/activity.js'
 import { sql } from '../../lib/db.js'
 import { HttpError, uuidParam } from '../../lib/http.js'
 import type { AppEnv } from '../../lib/identity.js'
+import { courseAvailable, itemPoints, moduleAvailable, pointValues } from '../../lib/points.js'
 import { isCoverPath, signedReadUrl } from '../../lib/storage.js'
 
-// Learner course list, enroll and course page (architecture.md 7.2, step C2).
+// Learner course list, enroll and course page (architecture.md 7.2, 9.8,
+// 9.9, 9.11). V2 fields are added beside the V1 ones the screens use today.
 // Never returns correct answers, pass marks or pass/fail (AGENTS.md rule 6).
 // Every query is scoped to the signed-in user (rule 7).
 
@@ -23,11 +25,16 @@ courses.get('/courses', async (c) => {
     where c.due_at is not null and now() > c.due_at
       and exists (select 1 from enrollments e join attempts a on a.enrollment_id = e.id
                   where e.course_id = c.id and e.user_id = ${user.id} and a.status = 'in_progress')`
-  const rows = await sql()`
+  const rows = await sql()<(Record<string, unknown> & PointCounts & { enrollment: Record<string, unknown> | null })[]>`
     select c.id, c.title, c.description, c.status, c.due_at,
+      c.cover_path is not null as has_cover,
       (select count(*) from videos v where v.course_id = c.id)::int as video_count,
       (select coalesce(sum(v.duration_seconds), 0) from videos v where v.course_id = c.id)::int as total_seconds,
       (select count(*) from questions q where q.course_id = c.id and q.level_id is null)::int as question_count,
+      (select count(*) from lessons l where l.course_id = c.id and l.kind = 'video')::int as video_items,
+      (select count(*) from lessons l where l.course_id = c.id and l.kind <> 'video')::int as other_items,
+      (select count(*) from questions q where q.course_id = c.id and q.level_id is not null)::int as quiz_questions,
+      (select count(*) from levels l where l.course_id = c.id)::int as levels,
       case when e.id is null then null else json_build_object(
         'status', e.status,
         'source', e.source,
@@ -35,9 +42,19 @@ courses.get('/courses', async (c) => {
         'completed_at', e.completed_at,
         'score_pct', e.best_score_pct::float8,
         'videos_completed', (select count(*) from video_progress p where p.enrollment_id = e.id and p.completed_at is not null),
-        'started', exists (select 1 from video_progress p where p.enrollment_id = e.id and p.watched_segments > 0),
+        'started', exists (select 1 from video_progress p where p.enrollment_id = e.id and p.watched_segments > 0)
+                   or exists (select 1 from lesson_progress p where p.enrollment_id = e.id)
+                   or exists (select 1 from quiz_checks k where k.enrollment_id = e.id),
         'levels_total', (select count(*) from levels l where l.course_id = c.id),
-        'levels_passed', (select count(*) from levels l where l.course_id = c.id and level_passed(e.id, l.id)),
+        'levels_passed', (select count(*) from levels l where l.course_id = c.id and level_cleared(e.id, l.id)),
+        'items_done', (select count(*) from lessons l where l.course_id = c.id and item_done(e.id, l.id)),
+        'points_earned', (select coalesce(sum(pl.points), 0) from points_ledger pl where pl.enrollment_id = e.id),
+        -- The first item that is open and not done, in path order.
+        'next_item', (select json_build_object('id', l.id, 'kind', l.kind, 'title', l.title, 'level_id', l.level_id,
+                                               'video_id', l.video_id)
+                      from lessons l join levels m on m.id = l.level_id
+                      where l.course_id = c.id and not item_done(e.id, l.id) and not lesson_locked(e.id, l.id)
+                      order by m.position, l.position limit 1),
         -- Share of all 5-second segments watched across the course's videos.
         'progress_pct', (select coalesce(round(100.0 * sum(coalesce(p.watched_segments, 0)) / nullif(sum(ceil(v.duration_seconds / 5.0)), 0)), 0)::int
                          from videos v left join video_progress p on p.video_id = v.id and p.enrollment_id = e.id
@@ -47,7 +64,15 @@ courses.get('/courses', async (c) => {
     left join enrollments e on e.course_id = c.id and e.user_id = ${user.id}
     where c.status = 'published' or e.id is not null
     order by e.created_at desc nulls last, c.published_at desc nulls last`
-  return c.json({ courses: rows })
+  const values = await pointValues(sql())
+  const list = rows.map(({ video_items, other_items, quiz_questions, levels, enrollment, ...course }) => ({
+    ...course,
+    item_count: video_items + other_items,
+    level_count: levels,
+    points_available: courseAvailable(values, { video_items, other_items, quiz_questions, levels }),
+    enrollment: enrollment && { ...enrollment, levels_cleared: enrollment.levels_passed },
+  }))
+  return c.json({ courses: list })
 })
 
 courses.post('/courses/:id/enroll', async (c) => {
@@ -95,27 +120,57 @@ courses.get('/courses/:id/cover', async (c) => {
   return c.redirect(url, 302)
 })
 
+type PointCounts = { video_items: number; other_items: number; quiz_questions: number; levels: number }
+
 async function coursePage(courseId: string, userId: string) {
   const [course] = await sql()<{
-    id: string; title: string; description: string | null; status: string; due_at: Date | null; past_due: boolean; max_attempts: number
+    id: string; title: string; description: string | null; status: string; due_at: Date | null; past_due: boolean
+    max_attempts: number; has_cover: boolean
   }[]>`
-    select id, title, description, status, due_at, max_attempts, (due_at is not null and now() > due_at) as past_due
+    select id, title, description, status, due_at, max_attempts, cover_path is not null as has_cover,
+      (due_at is not null and now() > due_at) as past_due
     from courses where id = ${courseId}`
   const [enrollment] = await sql()<{ id: string; status: string; best_score_pct: number | null; attempts_used: number; completed_at: Date | null }[]>`
     select id, status, best_score_pct::float8 as best_score_pct, attempts_used, completed_at
     from enrollments where course_id = ${courseId} and user_id = ${userId}`
   // Not published and not mine: behave as if it doesn't exist.
   if (!course || (course.status !== 'published' && !enrollment)) throw new HttpError(404, 'not_found')
+  const enrollmentId = enrollment?.id ?? null
 
-  // Levels in order, with my quiz record (section 9.8). A level with no quiz
-  // questions counts as passed.
-  const levelRows = await sql()<{ id: string; position: number; title: string; question_count: number; tries: number; quiz_passed: boolean }[]>`
-    select l.id, l.position, l.title,
+  // Modules (levels) in order with my quiz record (9.8). The lock and
+  // cleared rules are the database's own (level_cleared, lesson_locked,
+  // level_quiz_locked), so the page always agrees with what the server allows.
+  const levelRows = await sql()<{
+    id: string; position: number; title: string; goal: string | null; question_count: number; solved_count: number
+    tries: number; cleared: boolean; quiz_open: boolean
+  }[]>`
+    select l.id, l.position, l.title, l.goal,
       (select count(*) from questions q where q.level_id = l.id)::int as question_count,
-      (select count(*) from level_quiz_attempts a where a.level_id = l.id and a.enrollment_id = ${enrollment?.id ?? null})::int as tries,
-      exists (select 1 from level_quiz_attempts a
-              where a.level_id = l.id and a.enrollment_id = ${enrollment?.id ?? null} and a.passed) as quiz_passed
+      (select count(*) from questions q
+       where q.level_id = l.id
+         and exists (select 1 from quiz_checks k
+                     where k.question_id = q.id and k.enrollment_id = ${enrollmentId}::uuid and k.correct))::int as solved_count,
+      (select count(*) from level_quiz_attempts a where a.level_id = l.id and a.enrollment_id = ${enrollmentId}::uuid)::int as tries,
+      coalesce(level_cleared(${enrollmentId}::uuid, l.id), false) as cleared,
+      coalesce(not level_quiz_locked(${enrollmentId}::uuid, l.id), false) as quiz_open
     from levels l where l.course_id = ${courseId} order by l.position`
+
+  // Items in path order. For videos, the video and my watch progress.
+  const lessonRows = await sql()<{
+    id: string; level_id: string; position: number; kind: string; title: string; video_id: string | null
+    youtube_video_id: string | null; duration_seconds: number | null; watched_segments: number | null
+    last_position_seconds: number | null; done: boolean; locked: boolean
+  }[]>`
+    select l.id, l.level_id, l.position, l.kind, l.title, l.video_id,
+      v.youtube_video_id, v.duration_seconds, p.watched_segments, p.last_position_seconds,
+      coalesce(item_done(${enrollmentId}::uuid, l.id), false) as done,
+      coalesce(lesson_locked(${enrollmentId}::uuid, l.id), true) as locked
+    from lessons l
+    join levels m on m.id = l.level_id
+    left join videos v on v.id = l.video_id
+    left join video_progress p on p.video_id = l.video_id and p.enrollment_id = ${enrollmentId}::uuid
+    where l.course_id = ${courseId}
+    order by m.position, l.position`
 
   const videoRows = await sql()<{
     id: string; level_id: string; position: number; title: string; youtube_video_id: string; duration_seconds: number
@@ -124,58 +179,87 @@ async function coursePage(courseId: string, userId: string) {
     select v.id, v.level_id, v.position, v.title, v.youtube_video_id, v.duration_seconds,
            p.watched_segments, p.completed_at is not null as completed, p.last_position_seconds
     from videos v
-    left join video_progress p on p.video_id = v.id and p.enrollment_id = ${enrollment?.id ?? null}
+    left join video_progress p on p.video_id = v.id and p.enrollment_id = ${enrollmentId}::uuid
     where v.course_id = ${courseId} order by v.position`
 
-  // A level is open when every earlier level is passed; inside it, a video is
-  // open when every earlier video is complete (same rules as the database).
-  const levelOpen = new Map<string, boolean>()
-  let earlierPassed = true
-  for (const l of levelRows) {
-    levelOpen.set(l.id, earlierPassed)
-    earlierPassed = earlierPassed && (l.question_count === 0 || l.quiz_passed)
-  }
-  const allLevelsPassed = earlierPassed
+  const quizQuestions = await sql()<{ id: string; level_id: string }[]>`
+    select id, level_id from questions where course_id = ${courseId} and level_id is not null`
+  const ledger = enrollmentId
+    ? await sql()<{ source_id: string; points: number }[]>`
+        select source_id, points from points_ledger where enrollment_id = ${enrollmentId}`
+    : []
+  const earnedFrom = new Map(ledger.map((r) => [r.source_id, r.points]))
+  const values = await pointValues(sql())
 
-  let previousDone = true
-  const videos = videoRows.map((v) => {
-    const totalSegments = Math.ceil(v.duration_seconds / 5)
-    const locked = !enrollment || !previousDone || !levelOpen.get(v.level_id)
-    previousDone = previousDone && v.completed
-    return {
-      id: v.id,
-      level_id: v.level_id,
-      position: v.position,
-      title: v.title,
-      youtube_video_id: v.youtube_video_id,
-      duration_seconds: v.duration_seconds,
-      watched_pct: Math.min(100, Math.round(((v.watched_segments ?? 0) * 100) / totalSegments)),
-      completed: v.completed,
-      locked,
-      resume_position_seconds: v.last_position_seconds ?? 0,
-    }
-  })
-  const allVideosDone = videos.every((v) => v.completed)
+  const watchedPct = (segments: number | null, seconds: number) =>
+    Math.min(100, Math.round(((segments ?? 0) * 100) / Math.ceil(seconds / 5)))
 
+  const lessonLocked = new Map(lessonRows.map((l) => [l.video_id ?? l.id, l.locked]))
+  const videos = videoRows.map((v) => ({
+    id: v.id,
+    level_id: v.level_id,
+    position: v.position,
+    title: v.title,
+    youtube_video_id: v.youtube_video_id,
+    duration_seconds: v.duration_seconds,
+    watched_pct: watchedPct(v.watched_segments, v.duration_seconds),
+    completed: v.completed,
+    locked: !enrollment || (lessonLocked.get(v.id) ?? true),
+    resume_position_seconds: v.last_position_seconds ?? 0,
+  }))
+
+  const items = lessonRows.map((l) => ({
+    id: l.id,
+    level_id: l.level_id,
+    position: l.position,
+    kind: l.kind,
+    title: l.title,
+    done: Boolean(enrollment) && l.done,
+    unlocked: Boolean(enrollment) && !l.locked,
+    points: itemPoints(values, l.kind),
+    duration_seconds: l.duration_seconds,
+    video: l.video_id
+      ? {
+          id: l.video_id,
+          youtube_video_id: l.youtube_video_id,
+          watched_pct: watchedPct(l.watched_segments, l.duration_seconds ?? 0),
+          resume_position_seconds: l.last_position_seconds ?? 0,
+        }
+      : null,
+  }))
+
+  let earlierCleared = true
   const levels = levelRows.map((l) => {
-    const levelVideos = videos.filter((v) => v.level_id === l.id)
-    const open = Boolean(enrollment) && Boolean(levelOpen.get(l.id))
-    const passed = l.question_count === 0 || l.quiz_passed
+    const open = Boolean(enrollment) && earlierCleared
+    const cleared = Boolean(enrollment) && l.cleared
+    earlierCleared = earlierCleared && l.cleared
+    const levelItems = items.filter((i) => i.level_id === l.id)
+    const questionIds = quizQuestions.filter((q) => q.level_id === l.id).map((q) => q.id)
+    const earned = [l.id, ...levelItems.map((i) => i.id), ...questionIds]
+      .reduce((sum, id) => sum + (earnedFrom.get(id) ?? 0), 0)
     return {
       id: l.id,
       position: l.position,
       title: l.title,
-      video_ids: levelVideos.map((v) => v.id),
+      goal: l.goal,
+      video_ids: videos.filter((v) => v.level_id === l.id).map((v) => v.id),
       unlocked: open,
-      passed: Boolean(enrollment) && passed,
+      passed: cleared,
+      cleared,
+      points: { earned, available: moduleAvailable(values, levelItems, l.question_count) },
+      items: levelItems,
       quiz: {
         question_count: l.question_count,
-        unlocked: open && l.question_count > 0 && levelVideos.every((v) => v.completed),
-        passed: l.quiz_passed,
+        solved_count: l.solved_count,
+        unlocked: open && l.question_count > 0 && l.quiz_open,
+        passed: cleared && l.question_count > 0,
+        cleared,
         tries: l.tries,
       },
     }
   })
+  const allItemsDone = items.every((i) => i.done)
+  const allLevelsCleared = levelRows.every((l) => l.cleared)
 
   const [{ question_count }] = await sql()<{ question_count: number }[]>`
     select count(*)::int as question_count from questions where course_id = ${courseId} and level_id is null`
@@ -188,7 +272,7 @@ async function coursePage(courseId: string, userId: string) {
   else if (openAttempt) state = 'in_progress'
   else if (enrollment.status === 'completed') state = 'completed'
   else if (course.past_due || course.status !== 'published' || enrollment.attempts_used >= course.max_attempts) state = 'closed'
-  else if (!allVideosDone || !allLevelsPassed) state = 'locked'
+  else if (!allItemsDone || !allLevelsCleared) state = 'locked'
   else state = 'available'
 
   return {
@@ -198,9 +282,19 @@ async function coursePage(courseId: string, userId: string) {
     status: course.status,
     due_at: course.due_at,
     past_due: course.past_due,
+    has_cover: course.has_cover,
     enrollment: enrollment
       ? { status: enrollment.status, score_pct: enrollment.best_score_pct, completed_at: enrollment.completed_at }
       : null,
+    points: {
+      earned: ledger.reduce((sum, r) => sum + r.points, 0),
+      available: courseAvailable(values, {
+        video_items: lessonRows.filter((l) => l.kind === 'video').length,
+        other_items: lessonRows.filter((l) => l.kind !== 'video').length,
+        quiz_questions: quizQuestions.length,
+        levels: levelRows.length,
+      }),
+    },
     videos,
     levels,
     assessment: {
