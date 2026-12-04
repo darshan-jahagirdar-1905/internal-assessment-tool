@@ -43,7 +43,7 @@ jobs:
         run: npm --prefix web run build
 
   database:
-    name: Migrations and RLS
+    name: Migrations, RLS and smoke tests
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -61,6 +61,11 @@ jobs:
       PGDATABASE: postgres
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
       - name: Create the Supabase roles the migrations expect
         run: psql -v ON_ERROR_STOP=1 -f scripts/ci-supabase-roles.sql
       - name: Apply migrations in order
@@ -83,6 +88,12 @@ jobs:
             psql -v ON_ERROR_STOP=1 -f "$f"
             echo "::endgroup::"
           done
+      - name: Install API dependencies
+        run: npm ci
+      - name: Smoke tests through the API (v2_execution_plan.md P1)
+        run: npm run test:smoke
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
   rules:
     name: Repo rules

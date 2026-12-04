@@ -2,7 +2,7 @@
 
 **What this is:** the step-by-step plan for building V2 (`architecture.md` is the design; this file is the order of work). **One phase per session.** Each session starts with the session prompt in section 3, works on one phase only, and ends by updating this file (status table and session log) in its last commit.
 
-**Last updated:** 4 Dec 2026 · **Current phase:** P1 (next; P0 done)
+**Last updated:** 4 Dec 2026 · **Current phase:** P2 (next; P1 done)
 
 ---
 
@@ -13,8 +13,8 @@ Update this table in the commit that finishes a phase. Only one phase is "In pro
 | Phase | Name | Status | Finished (commit) |
 |---|---|---|---|
 | P0 | Foundations: tag V1, dependencies with zero audit warnings, Zod 4 | Done | 4 Dec 2026 (`e2873d1`) |
-| P1 | Safety net: committed smoke tests, run in CI; unused V1 routes removed | Next | |
-| P2 | Database expand: new tables and columns, lessons from videos, V1 builder writes lessons | Not started | |
+| P1 | Safety net: committed smoke tests, run in CI; unused V1 routes removed | Done | 4 Dec 2026 |
+| P2 | Database expand: new tables and columns, lessons from videos, V1 builder writes lessons | Next | |
 | P3 | Database functions: items, per-question checks, points, new question types, partial credit | Not started | |
 | P4 | File storage: buckets, server variables, signed URLs | Not started | |
 | P5 | Learner API (additive): items, checks, points, new types | Not started | |
@@ -46,7 +46,7 @@ Decided with Darshan, 1–3 Dec 2026. The full design is `architecture.md`; thes
 | Builder | 4 steps (Basics, Modules & content, Quizzes & final test, Review & publish); drag and drop with `@dnd-kit`; remembers the furthest step; Preview as learner; Import questions with type tags (`architecture.md` 9.14) |
 | Files | Private Supabase Storage buckets, signed URLs only |
 | V1 quiz tries | Not converted. During the build, a module counts as cleared if either V2 checks or a V1 passed try say so; P9 removes the V1 part |
-| Smoke tests | Committed, run locally and in CI (P1) |
+| Smoke tests | Committed, run locally and in CI (P1, `tests/smoke/`) |
 | Hosting | Vercel Hobby (internal tool, not commercial) |
 | Database pausing | Unpaused by hand when it happens |
 | After the pilot | Clearing all test data, turning test sign-in off everywhere, WorkOS Production keys, WorkOS DPA. **Before** that: once one proper V2 test course exists (P10), remind Darshan to clear the old test courses |
@@ -83,7 +83,7 @@ Fill in the phase number (for example P0). If the previous phase isn't "Done" in
 | Web typecheck, lint, build | `cd web && npm run typecheck && npm run lint && npm run build` |
 | Audit, both | `npm audit` and `cd web && npm audit`: **0 vulnerabilities** |
 | Database | Fresh Postgres: `scripts/ci-supabase-roles.sql`, every migration in order, `scripts/check-rls.sql`, every `supabase/tests/*.sql`, `supabase/seed.sql` |
-| Smoke tests (from P1) | The command P1 adds to `AGENTS.md` section 8 |
+| Smoke tests (from P1) | `DATABASE_URL=<local Postgres URL> npm run test:smoke` (repo root; `AGENTS.md` section 8). In cloud sessions: `DATABASE_URL=postgres://postgres@localhost:54329/postgres` |
 | By hand, locally | Run the API and site with test sign-in and click through the flows the phase touches, as a learner and as an admin, on desktop and phone width |
 
 After pushing: CI green on the commit, the Vercel deployment Ready, `GET /api/health` returns `ok: true`, then the phase's "person checks on production" list (the agent can't sign in to production; a person does these).
@@ -135,6 +135,7 @@ Newest first. One entry per session: date, phase, who, what was done, what diffe
 
 | Date | Phase | Who | Done | Differs from plan / open issues |
 |---|---|---|---|---|
+| 2026-12-04 | P1 | Darshan | `tests/smoke/` (Node's test runner through `tsx`, no new package): 32 tests in three files that start the real API on a spare local port and sign in with `x-test-user`. **Learner:** course list, enroll (idempotent), locks, the 2× video rule (first report credits 1 segment; 2.6 real seconds later, 2 more), level quiz fail then pass, final test locked until every level is passed, start and resume, autosave, refused saves, submit, double submit, no attempts left. **Admin:** create, details, content, publish checks (missing parts, a level with no quiz, wrong correct-option count, non-embeddable videos), publish, read-only after publishing, assign (good, wrong domain, malformed, already enrolled), tracking, report, stats, CSV (byte-order mark, formula escaping), pass mark changing who passed, duplicate, archive, roles. **Security:** signed-out 401s, every admin route 403 for a learner, wrong or missing `Origin` 403, another learner's attempt 404, a stranger gets 404 from a course's videos, quizzes and attempt, drafts invisible; every learner response scanned for `is_correct`, `points_awarded`, `pass_percentage`, `score_points`, `max_points`, and `passed` outside levels. `npm run test:smoke`; CI's database job runs it after the function tests. Removed `PUT /admin/courses/:id/videos` and `/questions` and `saveVideos`/`saveQuestions`. All 4.3 checks pass; the smoke run takes about 5 seconds | **Differs:** no SQL seed: the tests build their courses through the admin API (20-second videos), and only two set-up steps go straight to the database (making the test admin an admin, setting a name for the CSV escaping check). YouTube's oEmbed check is answered inside the test process (ids starting `ok` are embeddable), so publishing doesn't need the network; the server code is unchanged. The tests refuse any database that isn't on localhost and never read `.env`. Every run uses new emails, so it can run again on the same database. `tsconfig.json` now includes `tests/`. **Bug found and fixed (separate commit):** starting the final test with every video watched but the last level's quiz not passed answered 500; it now answers 409 `levels_not_passed` (the screens never offered the button in that state). A mutation check (`is_correct` added to the learner attempt) made 3 tests fail, as it should. **For P2 onwards:** add V2 flows to `tests/smoke/` as each phase lands; the leak scan in `helpers.ts` (`learnerLeaks`) needs the new answer-key fields (`match_text`, accepted blanks, correct order) when P5 adds them |
 | 2026-12-04 | P0 | Darshan | `npm audit` now 0 in the API and `web/`. API: in-range updates (Hono 4.13.23, `@hono/node-server` 2.1.11, `postgres` 3.4.10, lint packages), Zod 4.6.7; web: in-range updates (React Router 7.18.7, Vite 6.4.6, lint packages). Zod 4 forms in code: `ZodType`, `z.email()`, `z.uuid()`, `z.iso.datetime()`; the email check trims and lower-cases before validating, as before. All 4.3 checks pass; every route in step 5 tried locally with real and bad inputs, and learner and admin pages loaded at desktop and phone width with no console errors | **Tag:** V1 is tagged **`v1.0.0`** on `8f92e5c` (an immutable GitHub release, made by Darshan on github.com), not `v1-final` as step 1 said; this cloud session cannot push tags. **Differs:** validation messages are worded by Zod 4 (for example "Too small: expected string to have >=1 characters"); the `{ error, details: [{ path, message }] }` shape is unchanged. **Later updates (`npm outdated`):** `@workos-inc/node` 12, `postgres` 4, `typescript` 5.9 / 7, `eslint` and `@eslint/js` 10, `globals` 17, `@types/node` 26, `tsx` 4.23, `vite` 8, `@vitejs/plugin-react` 6, `eslint-plugin-react-hooks` 7, `eslint-plugin-react-refresh` 0.5. **After the push:** CI green, production deploy Ready, `/api/health` ok; Darshan's production checks OK (4 Dec). **For later sessions:** cloud sessions can push commits but not tags, and their network blocks the production site, so check production health with the Vercel connector (`web_fetch_vercel_url`) |
 | 2026-12-03 | Planning | Darshan | This plan written after verifying the codebase and live setup (section 5) | Import-questions design (`architecture.md` 9.14) committed with it |
 

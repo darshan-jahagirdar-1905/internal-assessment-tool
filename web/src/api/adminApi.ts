@@ -56,16 +56,6 @@ export const listCourses = () => adminRequest<{ courses: CourseSummary[] }>('/co
 export const getCourse = (id: string) => adminRequest<Course>(`/courses/${id}`)
 export const createCourse = (details: CourseDetails) => adminRequest<Course>('/courses', json('POST', details))
 export const updateCourse = (id: string, details: CourseDetails) => adminRequest<Course>(`/courses/${id}`, json('PUT', details))
-export const saveVideos = (id: string, videos: Video[]) =>
-  adminRequest<Course>(`/courses/${id}/videos`, json('PUT', {
-    videos: videos.map(({ title, youtube_video_id, duration_seconds }) => ({ title, youtube_video_id, duration_seconds })),
-  }))
-export const saveQuestions = (id: string, questions: Question[]) =>
-  adminRequest<Course>(`/courses/${id}/questions`, json('PUT', {
-    questions: questions.map(({ text, type, points, options }) => ({
-      text, type, points, options: options.map(({ text, is_correct }) => ({ text, is_correct })),
-    })),
-  }))
 const questionBody = ({ text, type, points, options }: Question) => ({
   text, type, points, options: options.map(({ text, is_correct }) => ({ text, is_correct })),
 })

@@ -5,7 +5,8 @@
   "scripts": {
     "dev:api": "tsx watch --env-file-if-exists=.env server/dev.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:smoke": "node --import tsx --test --test-concurrency=1 tests/smoke/*.test.ts"
   },
   "dependencies": {
     "@workos-inc/node": "^11.0.0",

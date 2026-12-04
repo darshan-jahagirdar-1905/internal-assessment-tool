@@ -34,9 +34,6 @@ const questionItem = z.object({
     .max(10),
 })
 
-const videosSchema = z.object({ videos: z.array(videoItem).max(50) })
-const questionsSchema = z.object({ questions: z.array(questionItem).max(200) })
-
 // The whole course path in one save (section 9.8): levels in order, each with
 // its videos and quiz questions, plus the final-test questions.
 const contentSchema = z.object({
@@ -71,18 +68,6 @@ async function lockCourse(tx: Tx, id: string): Promise<CourseRow> {
     from courses where id = ${id} for update`
   if (!course) throw new HttpError(404, 'not_found')
   return course
-}
-
-// The course's first level (every course has at least one; architecture.md
-// 9.8). Courses always get "Level 1" when created; this also covers any
-// course that somehow has none.
-async function firstLevel(tx: Tx, courseId: string): Promise<string> {
-  const [level] = await tx<{ id: string }[]>`
-    select id from levels where course_id = ${courseId} order by position limit 1`
-  if (level) return level.id
-  const [created] = await tx<{ id: string }[]>`
-    insert into levels (course_id, position, title) values (${courseId}, 1, 'Level 1') returning id`
-  return created.id
 }
 
 async function lockDraft(tx: Tx, id: string): Promise<CourseRow> {
@@ -241,45 +226,6 @@ courses.put('/courses/:id/content', async (c) => {
       for (const q of level.questions) await insertQuestion(q, row.id)
     }
     for (const q of body.final_questions) await insertQuestion(q, null)
-  })
-  return c.json(await loadCourse(sql(), id))
-})
-
-courses.put('/courses/:id/videos', async (c) => {
-  const id = uuidParam(c, 'id')
-  const body = await parseBody(c, videosSchema)
-  await sql().begin(async (tx) => {
-    await lockDraft(tx, id)
-    const levelId = await firstLevel(tx, id)
-    await tx`delete from videos where course_id = ${id}`
-    for (const [i, v] of body.videos.entries()) {
-      await tx`
-        insert into videos (course_id, level_id, position, title, youtube_video_id, duration_seconds)
-        values (${id}, ${levelId}, ${i + 1}, ${v.title}, ${v.youtube_video_id}, ${v.duration_seconds})`
-    }
-  })
-  return c.json(await loadCourse(sql(), id))
-})
-
-courses.put('/courses/:id/questions', async (c) => {
-  const id = uuidParam(c, 'id')
-  const body = await parseBody(c, questionsSchema)
-  await sql().begin(async (tx) => {
-    await lockDraft(tx, id)
-    await tx`delete from questions where course_id = ${id} and level_id is null`
-    // Final-test questions are numbered after any level-quiz questions.
-    const [{ start }] = await tx<{ start: number }[]>`
-      select coalesce(max(position), 0)::int as start from questions where course_id = ${id}`
-    for (const [i, q] of body.questions.entries()) {
-      const [question] = await tx<{ id: string }[]>`
-        insert into questions (course_id, position, text, type, points)
-        values (${id}, ${start + i + 1}, ${q.text}, ${q.type}, ${q.points}) returning id`
-      for (const [j, o] of q.options.entries()) {
-        await tx`
-          insert into options (question_id, position, text, is_correct)
-          values (${question.id}, ${j + 1}, ${o.text}, ${o.is_correct})`
-      }
-    }
   })
   return c.json(await loadCourse(sql(), id))
 })

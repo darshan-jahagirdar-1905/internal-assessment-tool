@@ -8,6 +8,7 @@ Every change to this repo gets one row, newest first, in the same commit as the 
 
 | Date | Who | Area | What changed |
 |---|---|---|---|
+| 2026-12-04 | Darshan | setup | P1 done: 32 smoke tests in `tests/smoke/` walk the learner, admin and security flows through the real API against a local database (`npm run test:smoke`, about 5 seconds), and CI now runs them on every push; the unused `PUT /admin/courses/:id/videos` and `/questions` routes are removed. Next: P2 |
 | 2026-12-04 | Darshan | api | Starting the final test after watching every video but before passing the last level's quiz now answers 409 `levels_not_passed` instead of a 500 server error (found by the P1 smoke tests; the screens never offered Start in that state) |
 | 2026-12-04 | Darshan | docs | P0 is closed: production checks passed after the `e2873d1` deploy, recorded in `v2_execution_plan.md` with notes for later sessions (cloud sessions can't push tags or reach the production site directly). Next: P1 |
 | 2026-12-04 | Darshan | setup | P0 done: dependencies updated to clear every `npm audit` warning (0 in the API and `web/`), including Zod 4 and `postgres` 3.4.10 (fixes the TimeoutNegativeWarning); the API now uses Zod 4's email, uuid and date-time checks, with the same error format. Validation messages are now worded by Zod 4. V1 is tagged `v1.0.0` (an immutable GitHub release on `8f92e5c`). Next: P1 |

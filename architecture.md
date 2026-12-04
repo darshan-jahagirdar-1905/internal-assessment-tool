@@ -1,6 +1,6 @@
 # Learning Platform — Architecture
 
-**Version:** V2 (being built) · **Last updated:** 3 Dec 2026
+**Version:** V2 (being built) · **Last updated:** 4 Dec 2026
 
 ---
 
@@ -35,7 +35,7 @@ V1 is on production at https://internal-assessment-tool.vercel.app (last V1 comm
 | Final-test scoring | Whole points, all-or-nothing per question | Partial credit for match pairs and order the steps (9.3) | P3 |
 | Points and ranks | None | 9.11 | P2, P3, P5, P6 |
 | Files | None; Supabase is used only as the database | Private Supabase Storage buckets (9.12) | P4 |
-| Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`); legacy `PUT /admin/courses/:id/videos` and `/questions` still exist | Create course, 4 steps (9.13) | P1, P7, P8 |
+| Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`) | Create course, 4 steps (9.13) | P7, P8 |
 | Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
 | Results | Level quiz tries, first-try passes, average tries; CSV column "Levels passed" | Modules cleared, % right first time (7.3, 9.6) | P7, P8 |
 | Screen wording | "Level" | "Module" | P6, P8 |
@@ -675,7 +675,6 @@ Every route checks that the course, item, question or attempt belongs to an enro
 | `GET /courses/:id/files/:bucket/:name` | **V2 new.** Redirect to a signed URL for one of the course's files, for the builder and the preview |
 | `POST /videos/check` | Body: `{ url }`. Returns the YouTube id and title, and whether the video can be embedded |
 | `PUT /courses/:id/content` | **V2 changed.** Body: `{ modules: [{ title, goal, items[], questions[] }], final_questions[] }`. Replaces the whole path in one transaction (draft only): modules in order, each module's items in order (with video durations, uploaded file paths, reading text, link addresses) and quiz questions of any type, and the final test. The builder saves through this |
-| `PUT /courses/:id/videos`, `PUT /courses/:id/questions` | **V1 only.** Unused by any screen; removed in P1 |
 | `GET /courses/:id/preview` | **V2 new.** The course as a learner would see it (the learner shape of 7.2), everything unlocked, nothing recorded. The preview checks answers in the browser with the admin's own copy of the key |
 | `POST /courses/:id/publish` | Validate (9.13) and lock |
 | `POST /courses/:id/duplicate` | Copy as a new draft: modules, items, questions, cover and file references (the files themselves are shared). The only way to change a published course |
@@ -1076,7 +1075,7 @@ Items marked *(V2)* are added by the V2 steps.
 ├── architecture.md               # this document
 ├── progress.md                   # log of every change: V2 log, then the V1 log
 ├── v2_execution_plan.md          # the V2 build plan: phases P0–P10, status, session log, session prompt
-├── tests/smoke/                  # (P1) API smoke tests, Node's built-in test runner, run locally and in CI
+├── tests/smoke/                  # API smoke tests (Node's built-in test runner): learner, admin and security flows through the real API against a local database; npm run test:smoke, also run by CI
 ├── web/                          # React + Vite frontend
 │   └── src/
 │       ├── pages/
@@ -1098,7 +1097,7 @@ Items marked *(V2)* are added by the V2 steps.
 │   │   └── routes/               # courses (incl. PUT content), videos, tracking (assign, results, reports, export), users; (V2) files
 │   ├── dev.ts                    # local API server (Node), used by npm run dev:api
 │   └── lib/                      # config.ts, db.ts, identity.ts, origin.ts, users.ts, workos.ts, youtube.ts, csv.ts, activity.ts, http.ts; (V2) storage.ts, points.ts
-├── .github/workflows/ci.yml      # CI on every push to main: typecheck, lint, build, migrations + RLS check, repo rules
+├── .github/workflows/ci.yml      # CI on every push to main: typecheck, lint, build, migrations + RLS check + function tests + smoke tests, repo rules
 ├── scripts/                      # check-rls.sql (section 6.2 checks), ci-supabase-roles.sql (CI only)
 ├── supabase/
 │   ├── migrations/               # schema, RLS, database functions (SQL); never edit a committed one
