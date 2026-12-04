@@ -29,11 +29,10 @@ V1 is on production at https://internal-assessment-tool.vercel.app (last V1 comm
 
 | Area | V1 code today | V2 (this document) | Changed by |
 |---|---|---|---|
-| Module content | Videos only, ordered by `videos.position` across the whole course. Since P2 the `lessons` table exists and the V1 builder writes one video lesson per video, but nothing reads lessons yet | Items of five kinds, ordered per module (9.9) | P3, P5, P6 |
-| Module quiz | Answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong | One question at a time, fix and re-check until right (9.8) | P3, P5, P6 (V1 parts removed in P9) |
-| Question types | `single` and `multiple` only (since P2 the database accepts all seven, with `options.match_text` and `answers.response`; nothing writes them yet) | Seven types (9.10) | P3 onwards |
-| Final-test scoring | Whole points, all-or-nothing per question | Partial credit for match pairs and order the steps (9.3) | P3 |
-| Points and ranks | Tables only (`point_values` with its six rows, empty `points_ledger`, since P2); nothing awards points | 9.11 | P3, P5, P6 |
+| Module content | Videos only on screen. Since P2 the V1 builder writes one video lesson per video; since P3 the database functions lock and finish items by lesson order (`lesson_locked`, `item_done`, `open_lesson`, `complete_lesson`), but no API route or screen uses lessons yet | Items of five kinds, ordered per module (9.9) | P5, P6 |
+| Module quiz | Answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong. Since P3 the database has `check_quiz_question` and `level_cleared` (which also counts a V1 passed try), but no route calls it yet | One question at a time, fix and re-check until right (9.8) | P5, P6 (V1 parts removed in P9) |
+| Question types | `single` and `multiple` only on screen and in the API. Since P3 the database checks and scores all seven (`mark_answer`), but nothing writes the new types yet | Seven types (9.10) | P5, P7 |
+| Points and ranks | Since P3 the database functions award points (videos, items, module-quiz checks, module bonus, final test, course bonus; the V1 level quiz pays nothing), but no screen shows them | 9.11 | P5, P6 |
 | Files | None; Supabase is used only as the database | Private Supabase Storage buckets (9.12) | P4 |
 | Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`) | Create course, 4 steps (9.13) | P7, P8 |
 | Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
@@ -360,7 +359,7 @@ create table enrollments (
   assigned_by      uuid references users(id),
   status           text not null default 'enrolled'
                    check (status in ('enrolled', 'videos_done', 'assessment_in_progress', 'completed')),
-                   -- V2: 'videos_done' means every item done and every module cleared
+                   -- V2: 'videos_done' means every item of the course is done (P3)
   attempts_used    int not null default 0,
   best_score_pct   numeric(5,2),
   completed_at     timestamptz,
@@ -448,7 +447,7 @@ V1 migrations (never edit them):
 V2 runs before the pilot, on test data only, so its migration also moves existing rows into the new tables (every existing video gets a lesson in its current order). It is still a **new** migration file; V1 migrations are never edited.
 
 - **P2: `20261204100000_v2_expand.sql`** adds everything below **except** the two `numeric(6,2)` type changes, and backfills one `kind = 'video'` lesson per existing video (`position` = its order inside its level). It also adds indexes on `lesson_progress (lesson_id)`, `quiz_checks (question_id)` and `points_ledger (enrollment_id)`, and `quiz_checks.check_no >= 1`. Until P6, the V1 builder (`PUT /admin/courses/:id/content`, duplicate) writes a lesson for every video it writes, so lessons stay in step with videos. The admin report already casts `score_points`, `max_points` and `points_awarded` to `float8`, so it works before and after the type change.
-- **P3** changes `answers.points_awarded` and `attempts.score_points` to `numeric(6,2)`, together with the functions.
+- **P3: `20261204130000_v2_functions.sql`** changes `answers.points_awarded` and `attempts.score_points` to `numeric(6,2)`, together with the functions: helpers `level_cleared`, `item_done`, `lesson_locked`, `level_quiz_locked`, `all_items_done`, `award_points`, `mark_answer` (marks one answer of any type: credit 0..1 and `parts`); new `open_lesson`, `complete_lesson`, `check_quiz_question` (also returns `practice`: re-checking a solved question or a cleared module stores and earns nothing); updated `record_video_progress`, `start_attempt`, `submit_attempt` with the same arguments and results as before; `level_passed` wraps `level_cleared`. `auto_submit_overdue` is unchanged (it calls `submit_attempt`). Refusals: `lesson_locked`, `not_opened`, `lesson_is_video`, `items_not_done`, `level_locked`, `question_not_in_quiz`, `bad_response`, `option_not_in_question`.
 
 ```sql
 -- Courses: builder step, category, cover image

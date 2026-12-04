@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import {
   admin, email, finishLevels, learner, lessonCount, lessonProblems, publishedCourse, rightAnswer, sampleContent,
-  setFullName, startApi, stopApi, videoId, wrongAnswer, type Client, type Json,
+  setFullName, setScore, startApi, stopApi, videoId, wrongAnswer, type Client, type Json,
 } from './helpers.js'
 
 let boss: Client
@@ -158,6 +158,12 @@ test('assign, tracking, report, stats, CSV and the pass mark', async () => {
   // Numbers, not strings, also once P3 makes these columns decimal (the report casts them).
   assert.deepEqual([report.attempts[0].score_points, report.attempts[0].max_points], [2, 3])
   assert.deepEqual(report.attempts[0].answers.map((a: Json) => a.points_awarded), [1, 1, 0])
+  // Decimals (partial credit) come back as numbers too; then the scores are put back.
+  const [attempt, third] = [report.attempts[0].id, report.attempts[0].answers[2].question_id]
+  await setScore(attempt, third, 0.5, 2.5)
+  const decimal = await boss.expect(200, 'GET', `/admin/enrollments/${done.id}/report`)
+  assert.deepEqual([decimal.attempts[0].score_points, decimal.attempts[0].answers[2].points_awarded], [2.5, 0.5])
+  await setScore(attempt, third, 0, 2)
 
   let stats = await boss.expect(200, 'GET', `/admin/courses/${course.id}/stats`)
   assert.deepEqual(

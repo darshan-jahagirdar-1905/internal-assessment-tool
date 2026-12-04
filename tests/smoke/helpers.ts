@@ -204,6 +204,14 @@ export async function lessonCount(courseId: string): Promise<number> {
   return row.n
 }
 
+// Partial credit (P3, architecture.md 9.3) gives decimal scores. Matching and
+// ordering questions can't be built through the V1 admin API yet, so this sets
+// a decimal score straight in the database to check how the report reads it.
+export async function setScore(attemptId: string, questionId: string, pointsAwarded: number, scorePoints: number): Promise<void> {
+  await db`update answers set points_awarded = ${pointsAwarded} where attempt_id = ${attemptId} and question_id = ${questionId}`
+  await db`update attempts set score_points = ${scorePoints} where id = ${attemptId}`
+}
+
 // --- Courses ----------------------------------------------------------------
 
 type OptionIn = { text: string; is_correct: boolean }
