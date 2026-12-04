@@ -15,8 +15,8 @@ const START_REFUSALS = new Set(['course_not_open', 'past_due', 'videos_not_done'
 const SUBMIT_REFUSALS = new Set(['bad_answers', 'question_not_in_course', 'option_not_in_question'])
 
 const answerSchema = z.object({
-  question_id: z.string().uuid(),
-  selected_option_ids: z.array(z.string().uuid()).max(20),
+  question_id: z.uuid(),
+  selected_option_ids: z.array(z.uuid()).max(20),
 })
 const submitSchema = z.object({ answers: z.array(answerSchema).max(500) })
 

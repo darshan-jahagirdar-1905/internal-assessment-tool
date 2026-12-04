@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { allowedEmailDomains } from './config.js'
 
-const emailSchema = z.string().trim().toLowerCase().email().max(254)
+const emailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254))
 
 // Returns the trimmed, lower-case email if it is valid and in an allowed
 // company domain (ALLOWED_EMAIL_DOMAINS), otherwise null.

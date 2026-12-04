@@ -1,6 +1,6 @@
 # Learning Platform — Architecture
 
-**Version:** V2 (being built) · **Last updated:** 1 Dec 2026
+**Version:** V2 (being built) · **Last updated:** 3 Dec 2026
 
 ---
 
@@ -43,7 +43,6 @@ V1 is on production at https://internal-assessment-tool.vercel.app (last V1 comm
 **Known V1 issues:**
 - The free Supabase plan pauses the database after about a week without activity. The daily Vercel Cron call to `/api/health` did not prevent a pause around 30 Nov 2026. For now a developer unpauses the project in the Supabase dashboard when it happens; a lasting fix is decided before the pilot (13.3).
 - WorkOS uses the Staging keys until go-live.
-- `npm audit` flags Zod 3 (fixed by the Zod 4 upgrade, not done) and a lint-only package.
 - The logo is text until the logo file arrives.
 
 ---
@@ -96,7 +95,7 @@ Why V2: a product review with senior management on 23 Nov 2026 found V1 too simp
 |---|---|---|
 | Frontend | React + Vite + TypeScript, React Router | One app: employee pages and `/admin/*` |
 | Look | Plain CSS matched to the Transfunnel HRMS brand (teal gradient nav bar, white cards on light grey), font Exo 2 from Google Fonts, inline line icons | Theme variables in `web/src/index.css`; shared blocks in `web/src/components/`. No UI or icon packages |
-| API | Node + TypeScript, built with Hono, running as Vercel Functions | Same domain as the site, under `/api/*`. Zod validates every request body |
+| API | Node + TypeScript, built with Hono, running as Vercel Functions | Same domain as the site, under `/api/*`. Zod 4 validates every request body |
 | Database | Supabase managed Postgres | RLS on every table, no direct browser access, no Supabase Data API, Realtime or `supabase-js` |
 | File storage | Supabase Storage, private buckets (from P4) | Cover images and PDFs. The browser reaches a file only through a short-lived signed URL the API creates (9.12). The API calls the Storage REST API with `fetch` (no package) |
 | Database driver | `postgres` (postgres.js) over Supabase's connection pooler | Plain SQL; works with any Postgres host |
@@ -111,7 +110,7 @@ Why V2: a product review with senior management on 23 Nov 2026 found V1 too simp
 |---|---|---|
 | `hono` | API | Routing and middleware |
 | `postgres` | API | Postgres driver |
-| `zod` | API | Request validation |
+| `zod` | API | Request validation (Zod 4, from P0) |
 | `@workos-inc/node` | API | WorkOS sign-in |
 | `@hono/node-server`, `tsx` | API, dev only | Run the API locally |
 | `react`, `react-dom`, `react-router-dom`, `vite`, `typescript`, `eslint` | Frontend | Installed |
@@ -1147,7 +1146,7 @@ L5 (the *Workplace Communication* content) and the old step 10 (course content) 
 
 | Phase | What |
 |---|---|
-| P0 | Tag `v1-final`; dependencies updated, Zod 4, **`npm audit` 0 warnings** |
+| P0 | Tag V1 (`v1.0.0`, immutable release); dependencies updated, Zod 4, **`npm audit` 0 warnings** |
 | P1 | Committed smoke tests run locally and in CI; unused V1 routes removed |
 | P2 | Database expand: new tables and columns (6.1.2), lessons from videos; V1 builder writes lessons |
 | P3 | Database functions: items, per-question checks, points, new types, partial credit (V1 behaviour unchanged) |

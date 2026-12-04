@@ -15,7 +15,7 @@ const detailsSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(5000).nullable().optional(),
   pass_percentage: z.number().int().min(1).max(100).default(70),
-  due_at: z.string().datetime({ offset: true }).nullable().optional(),
+  due_at: z.iso.datetime({ offset: true }).nullable().optional(),
 })
 
 const videoItem = z.object({

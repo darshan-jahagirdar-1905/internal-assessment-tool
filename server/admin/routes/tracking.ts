@@ -94,7 +94,7 @@ tracking.post('/courses/:id/assign', async (c) => {
     if (!input) continue
     const email = normaliseAllowedEmail(input)
     if (email) emails.add(email)
-    else rejected.push({ input, reason: z.string().email().safeParse(input.toLowerCase()).success ? 'domain' : 'invalid' })
+    else rejected.push({ input, reason: z.email().safeParse(input.toLowerCase()).success ? 'domain' : 'invalid' })
   }
 
   const result = await sql().begin(async (tx) => {

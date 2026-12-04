@@ -1,5 +1,5 @@
 import type { Context } from 'hono'
-import type { z, ZodError, ZodTypeAny } from 'zod'
+import type { z, ZodError, ZodType } from 'zod'
 
 // Small helpers so every route answers errors the same way.
 
@@ -13,7 +13,7 @@ export class HttpError extends Error {
   }
 }
 
-export async function parseBody<S extends ZodTypeAny>(c: Context, schema: S): Promise<z.output<S>> {
+export async function parseBody<S extends ZodType>(c: Context, schema: S): Promise<z.output<S>> {
   const raw: unknown = await c.req.json().catch(() => {
     throw new HttpError(400, 'invalid_json')
   })
@@ -23,7 +23,7 @@ export async function parseBody<S extends ZodTypeAny>(c: Context, schema: S): Pr
 }
 
 function flatten(error: ZodError) {
-  return error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }))
+  return error.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message }))
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

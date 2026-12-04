@@ -16,7 +16,7 @@ const REFUSALS_422 = new Set(['bad_answers', 'question_not_in_level', 'option_no
 
 const submitSchema = z.object({
   answers: z
-    .array(z.object({ question_id: z.string().uuid(), selected_option_ids: z.array(z.string().uuid()).max(20) }))
+    .array(z.object({ question_id: z.uuid(), selected_option_ids: z.array(z.uuid()).max(20) }))
     .max(100),
 })
 
