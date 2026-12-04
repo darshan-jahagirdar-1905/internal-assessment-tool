@@ -25,15 +25,15 @@
 
 ### 0.3 V1 as built: where the code still differs from this document
 
-V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Since P4 the private Storage buckets (6.3) and the file routes (`POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`, `GET /courses/:id/cover`) are live on the server; no screen uses them until P7 and P8 save covers and file items. Since P5 **every V2 learner route in 7.2 is live** (items, module-quiz checks, points and ranks, the new question types in the final test), and since P6 **the learner screens use them** (section 8: My learning, catalog, course page, item page, module quiz one question at a time, final test with every type, the header's points); the V1 learner fields stay in the API beside the V2 ones until P9. Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
+V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Since P4 the private Storage buckets (6.3) and the file routes (`POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`, `GET /courses/:id/cover`) are live on the server; no screen uses them until P7 and P8 save covers and file items. Since P5 **every V2 learner route in 7.2 is live** (items, module-quiz checks, points and ranks, the new question types in the final test), and since P6 **the learner screens use them** (section 8: My learning, catalog, course page, item page, module quiz one question at a time, final test with every type, the header's points); the V1 learner fields stay in the API beside the V2 ones until P9. Since P7 **every V2 admin route in 7.3 is live** (outline, details with cover and `build_step`, content with every item kind and question type, preview, the V2 publish checks, duplicate with everything, the V2 results fields); the V1 admin screens still use the V1 requests and fields, which keep working until P8 switches the screens. Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
 
 | Area | V1 code today | V2 (this document) | Changed by |
 |---|---|---|---|
 | Module quiz | The V1 whole-quiz route (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`) is still on the server but no screen calls it; a V1 passed try still clears a module | One question at a time only (9.8) | P9 |
-| Question types | `single` and `multiple` only in the admin API and admin screens. Since P3 the database checks and scores all seven; since P5 the learner API, and since P6 the learner screens, serve and take all seven (no answer key), but the admin API can't write the new types yet | Seven types (9.10) | P7 |
-| Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`) | Create course, 4 steps (9.13) | P7, P8 |
+| Question types | `single` and `multiple` only in the admin screens. The database (P3), the learner API and screens (P5, P6) and, since P7, the admin API handle all seven | Seven types (9.10) | P8 |
+| Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content` in the V1 shape, still accepted beside the V2 shape since P7). Content the V1 editor saves keeps the V1 publish checks (9.13) | Create course, 4 steps (9.13) | P8 (screens), P9 (V1 shape and checks removed) |
 | Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
-| Results | Level quiz tries, first-try passes, average tries; CSV column "Levels passed" | Modules cleared, % right first time (7.3, 9.6) | P7, P8 |
+| Results | The admin screens show level quiz tries, first-try passes, average tries. Since P7 the API also returns the V2 fields (7.3) and the CSV has the V2 columns (9.6) | Modules cleared, % right first time (7.3, 9.6) | P8 |
 | Screen wording | "Level" on the admin screens (the learner screens say "Module" since P6) | "Module" | P8 |
 
 **Known V1 issues:**
@@ -666,18 +666,18 @@ Every route checks that the course, item, question or attempt belongs to an enro
 
 | Method & path | Purpose |
 |---|---|
-| `GET /courses` | **V2 changed.** Summary (published, drafts, learners enrolled, completions) and every course with status, `build_step`, modules, items, questions, enrolled, completed, average score |
-| `POST /courses` | **V2 changed.** Body: `{ title, outline?: string[] }`. Creates a draft with one module, or one empty module per outline line. ("Copy a course" uses duplicate.) |
+| `GET /courses` | **V2 changed.** `summary` (published, drafts, learners enrolled, completions) and every course with status, `build_step`, modules, items, questions, enrolled, completed, average score |
+| `POST /courses` | **V2 changed.** Body: `{ title, outline?: string[] }` (also `description`, `pass_percentage`, `due_at`). Creates a draft with one module ("Module 1"), or one empty module per non-empty outline line (at most 20, else 422 `too_many_modules`). ("Copy a course" uses duplicate.) |
 | `GET /courses/:id` | **V2 changed.** The course with its modules (each with goal, items and quiz questions), the final-test questions, all with options and answer keys (`is_correct`, `match_text`), cover, `build_step` |
-| `PUT /courses/:id` | **V2 changed.** Title, description, due date, category, `cover_path`, pass mark, `build_step` (draft only; `build_step` never goes down) |
+| `PUT /courses/:id` | **V2 changed.** Title, description, due date, category, `cover_path`, pass mark, `build_step` (draft only; `build_step` never goes down). Only the fields sent change. `cover_path` must be a cover uploaded for this course (`<course id>/<uuid>.<ext>`) or the one it already has (a copy keeps the original's); otherwise 422 `file_not_in_course` |
 | `PUT /courses/:id/pass-mark` | Change the pass mark of a published course; pass/fail updates for everyone straight away; logged as `course.pass_mark_changed` |
 | `GET /courses/:id/cover` | **V2 new.** Redirect to a signed URL for the cover (drafts included) |
 | `POST /courses/:id/files` | **V2 new.** Body: `{ bucket: 'covers' \| 'documents' \| 'slides', content_type, size }`. Draft courses only (409 `not_draft`); checks the type and size against 6.3 (422), picks the path and returns 201 `{ bucket, path, upload_url }`. The signed upload URL writes that one path only, once; Storage fixes its lifetime at 2 hours. Logged as `file.upload_started` |
-| `GET /courses/:id/files/:bucket/:name` | **V2 new.** Redirect (302, `no-store`) to a 10-minute signed URL for the file `<course id>/<name>` in that bucket, for the builder and the preview. `name` must be `<uuid>.<ext>` with an extension the bucket accepts; 404 otherwise or when the file isn't there |
+| `GET /courses/:id/files/:bucket/:name` | **V2 new.** Redirect (302, `no-store`) to a 10-minute signed URL for the file in that bucket, for the builder and the preview: the course's cover or item PDF whose path ends in `/<name>` (a copied course's files sit under the original's folder, 9.12), or else `<course id>/<name>` (a new upload not saved yet). `name` must be `<uuid>.<ext>` with an extension the bucket accepts; 404 otherwise or when the file isn't there |
 | `POST /videos/check` | Body: `{ url }`. Returns the YouTube id and title, and whether the video can be embedded |
-| `PUT /courses/:id/content` | **V2 changed.** Body: `{ modules: [{ title, goal, items[], questions[] }], final_questions[] }`. Replaces the whole path in one transaction (draft only): modules in order, each module's items in order (with video durations, uploaded file paths, reading text, link addresses) and quiz questions of any type, and the final test. The builder saves through this |
-| `GET /courses/:id/preview` | **V2 new.** The course as a learner would see it (the learner shape of 7.2), everything unlocked, nothing recorded. The preview checks answers in the browser with the admin's own copy of the key |
-| `POST /courses/:id/publish` | Validate (9.13) and lock |
+| `PUT /courses/:id/content` | **V2 changed.** Body: `{ modules: [{ title, goal, items[], questions[] }], final_questions[] }`. Replaces the whole path in one transaction (draft only): modules in order, each module's items in order (`{ kind, title }` plus `youtube_video_id` and `duration_seconds`, `file_path`, `body` or `url`) and quiz questions of any type (`{ type, text, points, options: [{ text, is_correct, match_text }] }`, stored as in 9.10; true/false takes the options True and False), and the final test. A draft may be incomplete (empty module titles or question texts, too few options); the publish checks catch it. A PDF's `file_path` must be uploaded for this course or already be in the course (422 `file_not_in_course`). Saving in this shape sets `build_step` to at least 2. The builder saves through this. **Until P9** the V1 body `{ levels: [{ title, videos, questions }], final_questions }` is accepted too |
+| `GET /courses/:id/preview` | **V2 new.** The course as a learner would see it (the learner shape of 7.2), any status, everything unlocked, nothing recorded: points, modules with items (with each reading's text, link's address and PDF's `file_url` through the admin file route) and their quiz questions, and the final test's questions, all in the learner shape with **no answer key**. The preview checks answers in the browser with the admin's own copy of the key |
+| `POST /courses/:id/publish` | Validate (9.13) and lock. Problems answer 422 `cannot_publish`; for V2 content each problem is `{ message, step, level_id, item_id, question_id }` (where to fix it), for V1 content a list of messages (until P9) |
 | `POST /courses/:id/duplicate` | Copy as a new draft: modules, items, questions, cover and file references (the files themselves are shared). The only way to change a published course |
 | `POST /courses/:id/archive` | Hide from the course list; enrolled learners keep their results |
 | `POST /courses/:id/assign` | Body: `{ emails[] }` (up to 500). Published courses that aren't past their due date only. Creates missing users (allowed domains only) and enrollments with `source = 'admin'`. Returns `{ enrolled, already_enrolled, rejected[] }`, each rejected entry with its reason |
@@ -796,7 +796,7 @@ Due dates are optional. When set: after `due_at`, items, module quizzes and the 
 
 ### 9.6 Export
 
-One row per enrollment: name, email, employee code, source, enrolled at, items done, modules cleared, status, score %, passed, completed at. (V1 has "videos completed" and "levels passed" in their place.) Dates are India time (`YYYY-MM-DD HH:MM`). Any cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with `'`, so Excel won't treat it as a formula. The file starts with a UTF-8 byte-order mark so Excel reads names correctly. Points are not exported.
+One row per enrollment: name, email, employee code, source, enrolled at, items done, modules cleared, status, score %, passed, completed at. (Until P7 the CSV had "Videos completed" and "Levels passed" in their place; for V1 courses the values are the same.) Dates are India time (`YYYY-MM-DD HH:MM`). Any cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with `'`, so Excel won't treat it as a formula. The file starts with a UTF-8 byte-order mark so Excel reads names correctly. Points are not exported.
 
 ### 9.7 Editing after publishing
 
@@ -944,7 +944,10 @@ Points are for learners only, a game-like layer. They never affect scores, pass/
   - single, scenario and true/false have exactly one correct option;
   - multiple choice has at least one;
   - option, pair and step counts are in range;
-  - fill the blank has its `___` and 1–5 accepted answers.
+  - match pairs have different texts on each side, and steps different texts (P7);
+  - fill the blank has exactly one `___` and 1–5 accepted answers.
+- PDFs uploaded means the file is in its bucket (checked with Storage at publish, P7); a link is valid when it parses as an `http(s)` address with a dotted host name.
+- **Which checks apply (until P9):** these V2 checks run for a course with `build_step` 2 or more (the V2 builder, a V2-shape save) or with anything only V2 can hold (an item that isn't a video, a goal, a new question type). Other content, as the V1 editor saves it, keeps the V1 checks (at least one video and one final-test question, every level a video, a quiz on each level when there are several, one correct option for single choice).
 
 
 ### 9.14 Import questions (V2)
@@ -1096,7 +1099,8 @@ Items marked *(V2)* are added by the V2 steps.
 │   │   └── routes/               # me, courses, videos, levels (module quizzes), attempts (final test); (V2) lessons
 │   ├── admin/
 │   │   ├── index.ts              # admin check, then routes to a handler
-│   │   └── routes/               # courses (incl. PUT content), videos, tracking (assign, results, reports, export), users; (V2) files
+│   │   ├── course.ts             # (V2) shared: lock a course, load it as the builder sees it
+│   │   └── routes/               # courses (list, details, preview, duplicate), videos, tracking (assign, results, reports, export), users; (V2) files, content (PUT content), publish (publish checks)
 │   ├── dev.ts                    # local API server (Node), used by npm run dev:api
 │   └── lib/                      # config.ts, db.ts, identity.ts, origin.ts, users.ts, workos.ts, youtube.ts, csv.ts, activity.ts, http.ts; (V2) storage.ts, points.ts
 ├── .github/workflows/ci.yml      # CI on every push to main: typecheck, lint, build, migrations + RLS check + function tests + smoke tests, repo rules

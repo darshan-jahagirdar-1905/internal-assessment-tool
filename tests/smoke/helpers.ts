@@ -184,7 +184,8 @@ export async function admin(name = 'admin'): Promise<Client> {
   return client
 }
 
-// Covers can't be saved through the API until P7, so the tests set one here.
+// Sets a cover straight in the database (the files tests use any stored path;
+// the admin API only accepts the course's own uploads, v2-admin.test.ts).
 export async function setCoverPath(courseId: string, coverPath: string | null): Promise<void> {
   await db`update courses set cover_path = ${coverPath} where id = ${courseId}`
 }
@@ -234,8 +235,8 @@ export async function setScore(attemptId: string, questionId: string, pointsAwar
 
 // --- V2 content, written straight to the database -------------------------
 //
-// The admin API can't build slides, documents, readings, links or the new
-// question types until P7, so these add them to a course the way the builder
+// The learner tests (v2-learner.test.ts, written before P7) add slides,
+// documents, readings, links and the new question types to a course the way the builder
 // will store them (architecture.md 6.1.2, 9.10). Used on published courses:
 // the read-only rule (9.7) is the admin API's, not the database's.
 

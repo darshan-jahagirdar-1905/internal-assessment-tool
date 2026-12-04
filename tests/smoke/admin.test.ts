@@ -19,7 +19,7 @@ test('create a draft, edit its details, save content', async () => {
   assert.equal(draft.title, 'Admin flow draft')
   assert.equal(draft.status, 'draft')
   assert.equal(draft.pass_percentage, 70)
-  assert.deepEqual(draft.levels.map((l: Json) => l.title), ['Level 1'])
+  assert.deepEqual(draft.levels.map((l: Json) => l.title), ['Module 1'])
 
   const due = new Date(Date.now() + 7 * 86400_000).toISOString()
   const edited = await boss.expect(200, 'PUT', `/admin/courses/${draft.id}`, {

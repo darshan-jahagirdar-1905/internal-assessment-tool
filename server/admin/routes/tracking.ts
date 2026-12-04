@@ -10,18 +10,25 @@ import { ensureUsers } from '../../lib/users.js'
 
 // Admin assign, tracking, per-person report, stats and CSV export
 // (architecture.md 7.3, 9.3 and 9.6; execution step C5). Pass/fail is
-// computed here from the course's current pass mark, never stored.
+// computed here from the course's current pass mark, never stored. The V2
+// fields (items done, modules cleared, first-time rates, partial credit) sit
+// beside the V1 ones the V1 results screens read, until P8.
 
 const assignSchema = z.object({ emails: z.array(z.string().max(320)).min(1).max(500) })
 
-type CourseHead = { id: string; title: string; status: string; pass_percentage: number; video_count: number; question_count: number; past_due: boolean }
+type CourseHead = {
+  id: string; title: string; status: string; pass_percentage: number; video_count: number; question_count: number
+  item_count: number; level_count: number; past_due: boolean
+}
 
 async function courseHead(id: string): Promise<CourseHead> {
   const [course] = await sql()<CourseHead[]>`
     select c.id, c.title, c.status, c.pass_percentage,
       (c.due_at is not null and now() > c.due_at) as past_due,
       (select count(*) from videos v where v.course_id = c.id)::int as video_count,
-      (select count(*) from questions q where q.course_id = c.id and q.level_id is null)::int as question_count
+      (select count(*) from questions q where q.course_id = c.id and q.level_id is null)::int as question_count,
+      (select count(*) from lessons l where l.course_id = c.id)::int as item_count,
+      (select count(*) from levels l where l.course_id = c.id)::int as level_count
     from courses c where c.id = ${id}`
   if (!course) throw new HttpError(404, 'not_found')
   return course
@@ -45,6 +52,9 @@ type TrackingRow = {
   videos_completed: number
   levels_passed: number
   levels_total: number
+  items_done: number
+  items_total: number
+  levels_cleared: number
   progress_pct: number
   score_pct: number | null
   passed: boolean | null
@@ -59,6 +69,12 @@ async function trackingRows(courseId: string): Promise<TrackingRow[]> {
       (select count(*) from video_progress p where p.enrollment_id = e.id and p.completed_at is not null)::int as videos_completed,
       (select count(*) from levels l where l.course_id = e.course_id and level_passed(e.id, l.id))::int as levels_passed,
       (select count(*) from levels l where l.course_id = e.course_id)::int as levels_total,
+      (select count(*) from lessons l where l.course_id = e.course_id and item_done(e.id, l.id))::int as items_done,
+      (select count(*) from lessons l where l.course_id = e.course_id)::int as items_total,
+      -- Modules cleared (6.1.3), counted as on the learner's screens: the quiz
+      -- cleared and every item done (a module with no quiz isn't cleared on enrolling).
+      (select count(*) from levels l where l.course_id = e.course_id and level_cleared(e.id, l.id)
+         and not exists (select 1 from lessons i where i.level_id = l.id and not item_done(e.id, i.id)))::int as levels_cleared,
       (select coalesce(round(100.0 * sum(coalesce(p.watched_segments, 0)) / nullif(sum(ceil(v.duration_seconds / 5.0)), 0)), 0)::int
        from videos v left join video_progress p on p.video_id = v.id and p.enrollment_id = e.id
        where v.course_id = e.course_id) as progress_pct,
@@ -130,12 +146,16 @@ tracking.get('/courses/:id/stats', async (c) => {
   const completed = rows.filter((r) => r.status === 'completed')
   const scored = completed.filter((r) => r.score_pct !== null)
   const passed = completed.filter((r) => r.passed).length
+  // Final-test questions; avg_credit_pct is the average share of the
+  // question's points earned per submitted attempt (partial credit, 9.3).
   const questions = await sql()`
     select q.id, q.position, q.text, q.type,
       count(a.id)::int as answered,
       count(a.id) filter (where a.is_correct)::int as correct,
       case when count(a.id) = 0 then null
-           else round(100.0 * count(a.id) filter (where a.is_correct) / count(a.id))::int end as pct_correct
+           else round(100.0 * count(a.id) filter (where a.is_correct) / count(a.id))::int end as pct_correct,
+      case when count(a.id) = 0 then null
+           else round(100.0 * coalesce(sum(a.points_awarded), 0) / (q.points * count(a.id)), 1)::float8 end as avg_credit_pct
     from questions q
     left join answers a on a.question_id = q.id
       and exists (select 1 from attempts t where t.id = a.attempt_id and t.status = 'submitted')
@@ -154,11 +174,43 @@ tracking.get('/courses/:id/stats', async (c) => {
     left join level_quiz_attempts a on a.level_id = l.id
     where l.course_id = ${courseId}
     group by l.id order by l.position`
+  // V2 module quizzes (9.8): learners who cleared each module, and how often
+  // its questions were right at the first check.
+  const moduleStats = await sql()<{ id: string; position: number; cleared: number; first_checks: number; first_time_pct: number | null }[]>`
+    select l.id, l.position,
+      (select count(*) from enrollments e where e.course_id = l.course_id and level_cleared(e.id, l.id)
+         and not exists (select 1 from lessons i where i.level_id = l.id and not item_done(e.id, i.id)))::int as cleared,
+      count(k.id)::int as first_checks,
+      case when count(k.id) = 0 then null
+           else round(100.0 * count(k.id) filter (where k.correct) / count(k.id))::int end as first_time_pct
+    from levels l
+    left join questions q on q.level_id = l.id
+    left join quiz_checks k on k.question_id = q.id and k.check_no = 1
+    where l.course_id = ${courseId}
+    group by l.id order by l.position`
+  const moduleOf = new Map(moduleStats.map((m) => [m.position, m]))
+  const levelQuestions = await sql()`
+    select q.id, l.position as level_position, q.position, q.text, q.type,
+      count(k.id)::int as checked,
+      count(k.id) filter (where k.correct)::int as right_first_time,
+      case when count(k.id) = 0 then null
+           else round(100.0 * count(k.id) filter (where k.correct) / count(k.id))::int end as first_time_pct
+    from questions q
+    join levels l on l.id = q.level_id
+    left join quiz_checks k on k.question_id = q.id and k.check_no = 1
+    where q.course_id = ${courseId}
+    group by q.id, l.position order by l.position, q.position`
   return c.json({
     course,
-    levels: levelStats,
+    levels: levelStats.map((l) => {
+      const m = moduleOf.get(l.position as number)
+      return { ...l, id: m?.id, cleared: m?.cleared ?? 0, first_time_pct: m?.first_time_pct ?? null }
+    }),
+    level_questions: levelQuestions,
     enrolled: rows.length,
     videos_done: rows.filter((r) => r.status !== 'enrolled').length,
+    // Every item done ('videos_done' is the V1 name of the same status).
+    items_done: rows.filter((r) => r.status !== 'enrolled').length,
     completed: completed.length,
     passed,
     pass_rate: completed.length ? Math.round((passed * 100) / completed.length) : null,
@@ -195,8 +247,10 @@ tracking.get('/enrollments/:id/report', async (c) => {
       (select coalesce(json_agg(json_build_object(
           'question_id', q.id, 'position', q.position, 'text', q.text, 'type', q.type, 'points', q.points,
           'is_correct', ans.is_correct, 'points_awarded', ans.points_awarded::float8,
+          'credit', case when ans.points_awarded is null then null else round(ans.points_awarded / q.points, 4)::float8 end,
+          'response', ans.response,
           'options', (select json_agg(json_build_object(
-              'id', o.id, 'text', o.text, 'is_correct', o.is_correct,
+              'id', o.id, 'position', o.position, 'text', o.text, 'is_correct', o.is_correct, 'match_text', o.match_text,
               'selected', coalesce(o.id = any(ans.selected_option_ids), false)) order by o.position)
             from options o where o.question_id = q.id)
         ) order by q.position), '[]'::json)
@@ -217,7 +271,50 @@ tracking.get('/enrollments/:id/report', async (c) => {
     where l.course_id = ${head.course_id}
     group by l.id order by l.position`
 
-  return c.json({ course, enrollment: row, videos, levels, attempts })
+  // V2: each item's opened and done dates (9.9).
+  const items = await sql()`
+    select l.id, l.level_id, m.position as level_position, l.position, l.kind, l.title,
+      lp.opened_at, coalesce(vp.completed_at, lp.completed_at) as done_at
+    from lessons l
+    join levels m on m.id = l.level_id
+    left join lesson_progress lp on lp.lesson_id = l.id and lp.enrollment_id = ${enrollmentId}
+    left join video_progress vp on vp.video_id = l.video_id and vp.enrollment_id = ${enrollmentId}
+    where l.course_id = ${head.course_id}
+    order by m.position, l.position`
+
+  // V2 module quizzes (9.8): each question's number of checks and whether it
+  // was right first time; when the module was cleared (its bonus in the
+  // ledger, or a V1 passed try).
+  const modules = await sql()<{ id: string; cleared: boolean; cleared_at: Date | null; questions: unknown }[]>`
+    select l.id,
+      (level_cleared(${enrollmentId}, l.id)
+       and not exists (select 1 from lessons i where i.level_id = l.id and not item_done(${enrollmentId}, i.id))) as cleared,
+      coalesce((select pl.created_at from points_ledger pl
+                where pl.enrollment_id = ${enrollmentId} and pl.source_kind = 'module' and pl.source_id = l.id),
+               (select min(a.submitted_at) from level_quiz_attempts a
+                where a.level_id = l.id and a.enrollment_id = ${enrollmentId} and a.passed)) as cleared_at,
+      (select coalesce(json_agg(json_build_object(
+          'id', q.id, 'position', q.position, 'text', q.text, 'type', q.type,
+          'checks', (select count(*) from quiz_checks k where k.question_id = q.id and k.enrollment_id = ${enrollmentId}),
+          'solved', exists (select 1 from quiz_checks k where k.question_id = q.id and k.enrollment_id = ${enrollmentId} and k.correct),
+          'right_first_time', exists (select 1 from quiz_checks k where k.question_id = q.id and k.enrollment_id = ${enrollmentId}
+                                      and k.check_no = 1 and k.correct)
+        ) order by q.position), '[]'::json)
+       from questions q where q.level_id = l.id) as questions
+    from levels l where l.course_id = ${head.course_id}`
+  const moduleOf = new Map(modules.map((m) => [m.id, m]))
+
+  return c.json({
+    course,
+    enrollment: row,
+    videos,
+    items,
+    levels: levels.map((l) => {
+      const m = moduleOf.get(l.id as string)
+      return { ...l, cleared: m?.cleared ?? false, cleared_at: m?.cleared ? m.cleared_at : null, questions: m?.questions ?? [] }
+    }),
+    attempts,
+  })
 })
 
 tracking.get('/courses/:id/export', async (c) => {
@@ -226,10 +323,10 @@ tracking.get('/courses/:id/export', async (c) => {
   const course = await courseHead(courseId)
   const rows = await trackingRows(courseId)
   const csv = toCsv(
-    ['Name', 'Email', 'Employee code', 'Source', 'Enrolled at (IST)', 'Videos completed', 'Levels passed', 'Status', 'Score %', 'Passed', 'Completed at (IST)'],
+    ['Name', 'Email', 'Employee code', 'Source', 'Enrolled at (IST)', 'Items done', 'Modules cleared', 'Status', 'Score %', 'Passed', 'Completed at (IST)'],
     rows.map((r) => [
       r.full_name, r.email, r.employee_code, r.source, istDateTime(r.enrolled_at),
-      `${r.videos_completed} of ${course.video_count}`, `${r.levels_passed} of ${r.levels_total}`, r.status, r.score_pct,
+      `${r.items_done} of ${r.items_total}`, `${r.levels_cleared} of ${r.levels_total}`, r.status, r.score_pct,
       r.passed === null ? '' : r.passed ? 'Yes' : 'No', istDateTime(r.completed_at),
     ]),
   )

@@ -1,156 +1,53 @@
 import { Hono } from 'hono'
-import type postgres from 'postgres'
 import { z } from 'zod'
 import { logActivity } from '../../lib/activity.js'
 import { sql } from '../../lib/db.js'
 import { HttpError, parseBody, uuidParam } from '../../lib/http.js'
 import type { AppEnv } from '../../lib/identity.js'
-import { checkEmbeddable } from '../../lib/youtube.js'
+import { courseAvailable, itemPoints, moduleAvailable, pointValues } from '../../lib/points.js'
+import { isCoverPath } from '../../lib/storage.js'
+import { learnerQuestions } from '../../learner/questions.js'
+import { itemBucket, loadCourse, lockCourse, lockDraft } from '../course.js'
 
-// Admin course builder (architecture.md sections 5, 7.3 and 9.7).
+// Admin courses (architecture.md sections 5, 7.3, 9.7 and 9.13): the list,
+// creating a draft, its details, preview, duplicate, archive and the pass
+// mark. The path is saved in content.ts and published in publish.ts.
 
-type Tx = postgres.TransactionSql
+const passPercentage = z.number().int().min(1).max(100)
+const dueAt = z.iso.datetime({ offset: true }).nullable()
 
-const detailsSchema = z.object({
+const createSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(5000).nullable().optional(),
-  pass_percentage: z.number().int().min(1).max(100).default(70),
-  due_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  pass_percentage: passPercentage.default(70),
+  due_at: dueAt.optional(),
+  // "Paste an outline" (9.13): each non-empty line becomes an empty module.
+  outline: z.array(z.string().max(200)).max(200).optional(),
 })
 
-const videoItem = z.object({
-  title: z.string().trim().min(1).max(200),
-  youtube_video_id: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
-  duration_seconds: z.number().int().min(1).max(24 * 60 * 60),
+// Every field is optional: one left out keeps its value (the V1 editor
+// sends the first four, the V2 builder what its step changes).
+const detailsSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(5000).nullable().optional(),
+  pass_percentage: passPercentage.optional(),
+  due_at: dueAt.optional(),
+  category: z.enum(['communication']).optional(),
+  cover_path: z.string().max(200).nullable().optional(),
+  build_step: z.number().int().min(1).max(4).optional(),
 })
 
-const questionItem = z.object({
-  text: z.string().trim().min(1).max(2000),
-  type: z.enum(['single', 'multiple']),
-  points: z.number().int().min(1).max(100).default(1),
-  options: z
-    .array(z.object({ text: z.string().trim().min(1).max(500), is_correct: z.boolean() }))
-    .min(2)
-    .max(10),
-})
-
-// The whole course path in one save (section 9.8): levels in order, each with
-// its videos and quiz questions, plus the final-test questions.
-const contentSchema = z.object({
-  levels: z
-    .array(z.object({
-      title: z.string().trim().min(1).max(200),
-      videos: z.array(videoItem).max(20),
-      questions: z.array(questionItem).max(50),
-    }))
-    .min(1)
-    .max(20),
-  final_questions: z.array(questionItem).max(200),
-})
-
-const passMarkSchema = z.object({ pass_percentage: z.number().int().min(1).max(100) })
-
-type CourseRow = {
-  id: string
-  title: string
-  description: string | null
-  pass_percentage: number
-  max_attempts: number
-  due_at: Date | null
-  status: 'draft' | 'published' | 'archived'
-  published_at: Date | null
-  created_at: Date
-}
-
-async function lockCourse(tx: Tx, id: string): Promise<CourseRow> {
-  const [course] = await tx<CourseRow[]>`
-    select id, title, description, pass_percentage, max_attempts, due_at, status, published_at, created_at
-    from courses where id = ${id} for update`
-  if (!course) throw new HttpError(404, 'not_found')
-  return course
-}
-
-async function lockDraft(tx: Tx, id: string): Promise<CourseRow> {
-  const course = await lockCourse(tx, id)
-  if (course.status !== 'draft') throw new HttpError(409, 'not_draft')
-  return course
-}
-
-async function loadCourse(db: postgres.Sql | Tx, id: string) {
-  const [course] = await db<CourseRow[]>`
-    select id, title, description, pass_percentage, max_attempts, due_at, status, published_at, created_at
-    from courses where id = ${id}`
-  if (!course) throw new HttpError(404, 'not_found')
-  const videos = await db`
-    select id, position, title, youtube_video_id, duration_seconds
-    from videos where course_id = ${id} order by position`
-  const allQuestions = await db<{ id: string; level_id: string | null; position: number; text: string; type: string; points: number; options: unknown }[]>`
-    select q.id, q.level_id, q.position, q.text, q.type, q.points,
-           coalesce(json_agg(json_build_object('id', o.id, 'position', o.position, 'text', o.text, 'is_correct', o.is_correct)
-                    order by o.position) filter (where o.id is not null), '[]') as options
-    from questions q left join options o on o.question_id = q.id
-    where q.course_id = ${id}
-    group by q.id order by q.position`
-  const levelRows = await db<{ id: string; position: number; title: string }[]>`
-    select id, position, title from levels where course_id = ${id} order by position`
-  const videoLevels = await db<{ id: string; level_id: string }[]>`select id, level_id from videos where course_id = ${id}`
-  const levelOf = new Map(videoLevels.map((v) => [v.id, v.level_id]))
-  const levels = levelRows.map((l) => ({
-    ...l,
-    videos: videos.filter((v) => levelOf.get(v.id as string) === l.id),
-    questions: allQuestions.filter((q) => q.level_id === l.id),
-  }))
-  // `questions` = the final test (questions with no level).
-  return { ...course, videos, levels, questions: allQuestions.filter((q) => q.level_id === null) }
-}
-
-// Reasons a draft can't be published yet (empty list = ready).
-async function publishProblems(tx: Tx, id: string): Promise<string[]> {
-  const problems: string[] = []
-  const videos = await tx<{ position: number; youtube_video_id: string }[]>`
-    select position, youtube_video_id from videos where course_id = ${id} order by position`
-  const questions = await tx<{ position: number; type: string; options: number; correct: number }[]>`
-    select q.position, q.type, count(o.id)::int as options, count(o.id) filter (where o.is_correct)::int as correct
-    from questions q left join options o on o.question_id = q.id
-    where q.course_id = ${id} group by q.id order by q.position`
-  const levels = await tx<{ position: number; title: string; videos: number; questions: number }[]>`
-    select l.position, l.title,
-      (select count(*) from videos v where v.level_id = l.id)::int as videos,
-      (select count(*) from questions q where q.level_id = l.id)::int as questions
-    from levels l where l.course_id = ${id} order by l.position`
-  const finalCount = (await tx<{ n: number }[]>`
-    select count(*)::int as n from questions where course_id = ${id} and level_id is null`)[0].n
-  if (videos.length === 0) problems.push('Add at least one video.')
-  if (finalCount === 0) problems.push('Add at least one final-test question.')
-  for (const l of levels) {
-    if (l.videos === 0) problems.push(`Level ${l.position} (${l.title}) needs at least one video.`)
-    // A course with several levels needs a quiz on each, or levels would unlock with nothing to pass.
-    if (levels.length > 1 && l.questions === 0) problems.push(`Level ${l.position} (${l.title}) needs at least one quiz question.`)
-  }
-  for (const q of questions) {
-    if (q.options < 2) problems.push(`Question ${q.position} needs at least two options.`)
-    if (q.type === 'single' && q.correct !== 1) problems.push(`Question ${q.position} must have exactly one correct option.`)
-    if (q.type === 'multiple' && q.correct < 1) problems.push(`Question ${q.position} needs at least one correct option.`)
-  }
-  for (const v of videos) {
-    const check = await checkEmbeddable(v.youtube_video_id)
-    if (!check.ok) {
-      problems.push(
-        check.reason === 'check_failed'
-          ? `Video ${v.position}: couldn't reach YouTube to check it. Try again.`
-          : `Video ${v.position} can't be embedded (it may be private, removed, or have embedding turned off).`,
-      )
-    }
-  }
-  return problems
-}
+const passMarkSchema = z.object({ pass_percentage: passPercentage })
 
 export const courses = new Hono<AppEnv>()
 
 courses.get('/courses', async (c) => {
   const rows = await sql()`
-    select c.id, c.title, c.status, c.pass_percentage, c.due_at, c.published_at, c.created_at,
+    select c.id, c.title, c.status, c.category, c.build_step, c.cover_path is not null as has_cover,
+      c.pass_percentage, c.due_at, c.published_at, c.created_at,
       (select count(*) from videos v where v.course_id = c.id)::int as video_count,
+      (select count(*) from levels l where l.course_id = c.id)::int as level_count,
+      (select count(*) from lessons l where l.course_id = c.id)::int as item_count,
       (select count(*) from questions q where q.course_id = c.id)::int as question_count,
       (select count(*) from enrollments e where e.course_id = c.id)::int as enrolled,
       (select count(*) from enrollments e where e.course_id = c.id and e.status = 'completed')::int as completed,
@@ -158,11 +55,18 @@ courses.get('/courses', async (c) => {
         where e.course_id = c.id and e.best_score_pct is not null) as average_score
     from courses c
     order by case c.status when 'draft' then 0 when 'published' then 1 else 2 end, c.created_at desc`
-  return c.json({ courses: rows })
+  const [summary] = await sql()<{ published: number; drafts: number; learners: number; completions: number }[]>`
+    select (select count(*) from courses where status = 'published')::int as published,
+           (select count(*) from courses where status = 'draft')::int as drafts,
+           (select count(distinct user_id) from enrollments)::int as learners,
+           (select count(*) from enrollments where status = 'completed')::int as completions`
+  return c.json({ summary, courses: rows })
 })
 
 courses.post('/courses', async (c) => {
-  const body = await parseBody(c, detailsSchema)
+  const body = await parseBody(c, createSchema)
+  const outline = (body.outline ?? []).map((line) => line.trim()).filter(Boolean)
+  if (outline.length > 20) throw new HttpError(422, 'too_many_modules', { max: 20 })
   const user = c.get('user')
   const id = await sql().begin(async (tx) => {
     const [row] = await tx<{ id: string }[]>`
@@ -170,7 +74,10 @@ courses.post('/courses', async (c) => {
       values (${body.title}, ${body.description ?? null}, ${body.pass_percentage},
               ${body.due_at ? new Date(body.due_at) : null}, ${user.id})
       returning id`
-    await tx`insert into levels (course_id, position, title) values (${row.id}, 1, 'Level 1')`
+    const titles = outline.length > 0 ? outline : ['Module 1']
+    for (const [i, title] of titles.entries()) {
+      await tx`insert into levels (course_id, position, title) values (${row.id}, ${i + 1}, ${title})`
+    }
     await logActivity(tx, { actorUserId: user.id, action: 'course.created', courseId: row.id })
     return row.id
   })
@@ -183,109 +90,149 @@ courses.put('/courses/:id', async (c) => {
   const id = uuidParam(c, 'id')
   const body = await parseBody(c, detailsSchema)
   await sql().begin(async (tx) => {
-    await lockDraft(tx, id)
-    await tx`
-      update courses set title = ${body.title}, description = ${body.description ?? null},
-        pass_percentage = ${body.pass_percentage}, due_at = ${body.due_at ? new Date(body.due_at) : null}
-      where id = ${id}`
-  })
-  return c.json(await loadCourse(sql(), id))
-})
-
-courses.put('/courses/:id/content', async (c) => {
-  const id = uuidParam(c, 'id')
-  const body = await parseBody(c, contentSchema)
-  await sql().begin(async (tx) => {
-    await lockDraft(tx, id)
-    // Drafts have no learners yet, so the path is simply rebuilt.
-    await tx`delete from questions where course_id = ${id}`
-    await tx`delete from videos where course_id = ${id}`
-    await tx`delete from levels where course_id = ${id}`
-    let videoPosition = 0
-    let questionPosition = 0
-    const insertQuestion = async (q: z.output<typeof questionItem>, levelId: string | null) => {
-      questionPosition += 1
-      const [question] = await tx<{ id: string }[]>`
-        insert into questions (course_id, level_id, position, text, type, points)
-        values (${id}, ${levelId}, ${questionPosition}, ${q.text}, ${q.type}, ${q.points}) returning id`
-      for (const [oi, o] of q.options.entries()) {
-        await tx`
-          insert into options (question_id, position, text, is_correct)
-          values (${question.id}, ${oi + 1}, ${o.text}, ${o.is_correct})`
-      }
+    const course = await lockDraft(tx, id)
+    // A cover uploaded for this course, or the one it already has (a copied
+    // course keeps the original's, 9.12).
+    if (body.cover_path != null && !(isCoverPath(body.cover_path)
+        && (body.cover_path.startsWith(`${id}/`) || body.cover_path === course.cover_path))) {
+      throw new HttpError(422, 'file_not_in_course', { paths: [body.cover_path] })
     }
-    for (const [li, level] of body.levels.entries()) {
-      const [row] = await tx<{ id: string }[]>`
-        insert into levels (course_id, position, title) values (${id}, ${li + 1}, ${level.title}) returning id`
-      for (const [vi, v] of level.videos.entries()) {
-        videoPosition += 1
-        const [video] = await tx<{ id: string }[]>`
-          insert into videos (course_id, level_id, position, title, youtube_video_id, duration_seconds)
-          values (${id}, ${row.id}, ${videoPosition}, ${v.title}, ${v.youtube_video_id}, ${v.duration_seconds})
-          returning id`
-        // V2 orders a module's items by lessons (architecture.md 6.1.2); keep them in step.
-        await tx`
-          insert into lessons (course_id, level_id, position, kind, title, video_id)
-          values (${id}, ${row.id}, ${vi + 1}, 'video', ${v.title}, ${video.id})`
-      }
-      for (const q of level.questions) await insertQuestion(q, row.id)
+    const next = {
+      title: body.title ?? course.title,
+      description: body.description === undefined ? course.description : body.description,
+      pass_percentage: body.pass_percentage ?? course.pass_percentage,
+      due_at: body.due_at === undefined ? course.due_at : body.due_at && new Date(body.due_at),
+      category: body.category ?? course.category,
+      cover_path: body.cover_path === undefined ? course.cover_path : body.cover_path,
+      // The furthest step reached: never goes down.
+      build_step: Math.max(course.build_step, body.build_step ?? 1),
     }
-    for (const q of body.final_questions) await insertQuestion(q, null)
+    await tx`update courses set ${tx(next)} where id = ${id}`
   })
   return c.json(await loadCourse(sql(), id))
 })
 
-courses.post('/courses/:id/publish', async (c) => {
+// The course as a learner would see it (7.2), for any status: everything
+// unlocked, nothing done or recorded, and no answer key (the builder checks
+// answers in the browser with its own copy of the key). Files open through
+// the admin file route.
+courses.get('/courses/:id/preview', async (c) => {
   const id = uuidParam(c, 'id')
-  const user = c.get('user')
-  await sql().begin(async (tx) => {
-    await lockDraft(tx, id)
-    const problems = await publishProblems(tx, id)
-    if (problems.length > 0) throw new HttpError(422, 'cannot_publish', problems)
-    await tx`update courses set status = 'published', published_at = now() where id = ${id}`
-    await logActivity(tx, { actorUserId: user.id, action: 'course.published', courseId: id })
+  const course = await loadCourse(sql(), id)
+  const values = await pointValues(sql())
+  const levels = await Promise.all(course.levels.map(async (l) => {
+    const items = l.items.map((i) => {
+      const bucket = itemBucket(i.kind)
+      return {
+        id: i.id,
+        level_id: l.id,
+        position: i.position,
+        kind: i.kind,
+        title: i.title,
+        done: false,
+        unlocked: true,
+        points: itemPoints(values, i.kind),
+        duration_seconds: i.video?.duration_seconds ?? null,
+        video: i.video
+          ? { id: i.video.id, youtube_video_id: i.video.youtube_video_id, watched_pct: 0, resume_position_seconds: 0 }
+          : null,
+        body: i.body,
+        url: i.url,
+        file_url: bucket && i.file_path ? `/api/admin/courses/${id}/files/${bucket}/${i.file_path.split('/').pop()}` : null,
+      }
+    })
+    return {
+      id: l.id,
+      position: l.position,
+      title: l.title,
+      goal: l.goal,
+      unlocked: true,
+      cleared: false,
+      points: { earned: 0, available: moduleAvailable(values, items, l.questions.length) },
+      items,
+      quiz: {
+        question_count: l.questions.length,
+        solved_count: 0,
+        unlocked: l.questions.length > 0,
+        cleared: false,
+        questions: await learnerQuestions(sql(), { levelId: l.id }),
+      },
+    }
+  }))
+  const allItems = levels.flatMap((l) => l.items)
+  return c.json({
+    id: course.id,
+    title: course.title,
+    description: course.description,
+    status: course.status,
+    due_at: course.due_at,
+    has_cover: course.has_cover,
+    points: {
+      earned: 0,
+      available: courseAvailable(values, {
+        video_items: allItems.filter((i) => i.kind === 'video').length,
+        other_items: allItems.filter((i) => i.kind !== 'video').length,
+        quiz_questions: course.levels.reduce((n, l) => n + l.questions.length, 0),
+        levels: course.levels.length,
+      }),
+    },
+    levels,
+    assessment: {
+      state: 'available',
+      question_count: course.questions.length,
+      questions: await learnerQuestions(sql(), { finalTestOf: id }),
+    },
   })
-  return c.json(await loadCourse(sql(), id))
 })
 
+// Copy as a new draft (7.3, 9.7): details, cover, modules with goals, items
+// of every kind (files are shared, not copied, 9.12) and questions with
+// their answer keys.
 courses.post('/courses/:id/duplicate', async (c) => {
   const id = uuidParam(c, 'id')
   const user = c.get('user')
   const newId = await sql().begin(async (tx) => {
     const source = await lockCourse(tx, id)
     const [copy] = await tx<{ id: string }[]>`
-      insert into courses (title, description, pass_percentage, max_attempts, due_at, created_by)
+      insert into courses (title, description, pass_percentage, max_attempts, due_at, created_by, category, cover_path, build_step)
       values (${`${source.title} (copy)`.slice(0, 200)}, ${source.description}, ${source.pass_percentage},
-              ${source.max_attempts}, ${source.due_at}, ${user.id})
+              ${source.max_attempts}, ${source.due_at}, ${user.id}, ${source.category}, ${source.cover_path}, ${source.build_step})
       returning id`
-    await tx`
-      insert into levels (course_id, position, title)
-      select ${copy.id}, position, title from levels where course_id = ${id}`
-    await tx`
-      insert into videos (course_id, level_id, position, title, youtube_video_id, duration_seconds)
-      select ${copy.id}, nl.id, v.position, v.title, v.youtube_video_id, v.duration_seconds
-      from videos v join levels ol on ol.id = v.level_id
-      join levels nl on nl.course_id = ${copy.id} and nl.position = ol.position
-      where v.course_id = ${id}`
-    // One lesson per copied video, in its order inside its level (architecture.md 6.1.2).
-    await tx`
-      insert into lessons (course_id, level_id, position, kind, title, video_id)
-      select v.course_id, v.level_id,
-             row_number() over (partition by v.level_id order by v.position), 'video', v.title, v.id
-      from videos v where v.course_id = ${copy.id}`
-    const questions = await tx<{ id: string; position: number; text: string; type: string; points: number; level_id: string | null }[]>`
-      select q.id, q.position, q.text, q.type, q.points, nl.id as level_id
-      from questions q
-      left join levels ol on ol.id = q.level_id
-      left join levels nl on nl.course_id = ${copy.id} and nl.position = ol.position
-      where q.course_id = ${id} order by q.position`
+    const levelMap = new Map((await tx<{ old_id: string; new_id: string }[]>`
+      with src as (select id, position, title, goal from levels where course_id = ${id}),
+      ins as (
+        insert into levels (course_id, position, title, goal)
+        select ${copy.id}, position, title, goal from src
+        returning id, position)
+      select src.id as old_id, ins.id as new_id from src join ins using (position)`).map((r) => [r.old_id, r.new_id]))
+    const videoMap = new Map<string, string>()
+    const videos = await tx<{ id: string; level_id: string; position: number; title: string; youtube_video_id: string; duration_seconds: number }[]>`
+      select id, level_id, position, title, youtube_video_id, duration_seconds from videos where course_id = ${id}`
+    for (const v of videos) {
+      const [nv] = await tx<{ id: string }[]>`
+        insert into videos (course_id, level_id, position, title, youtube_video_id, duration_seconds)
+        values (${copy.id}, ${levelMap.get(v.level_id)!}, ${v.position}, ${v.title}, ${v.youtube_video_id}, ${v.duration_seconds})
+        returning id`
+      videoMap.set(v.id, nv.id)
+    }
+    const lessons = await tx<{ level_id: string; position: number; kind: string; title: string; video_id: string | null; file_path: string | null; url: string | null; body: string | null }[]>`
+      select level_id, position, kind, title, video_id, file_path, url, body from lessons where course_id = ${id}`
+    for (const l of lessons) {
+      await tx`
+        insert into lessons (course_id, level_id, position, kind, title, video_id, file_path, url, body)
+        values (${copy.id}, ${levelMap.get(l.level_id)!}, ${l.position}, ${l.kind}, ${l.title},
+                ${l.video_id ? videoMap.get(l.video_id)! : null}, ${l.file_path}, ${l.url}, ${l.body})`
+    }
+    const questions = await tx<{ id: string; level_id: string | null; position: number; text: string; type: string; points: number }[]>`
+      select id, level_id, position, text, type, points from questions where course_id = ${id} order by position`
     for (const q of questions) {
       const [nq] = await tx<{ id: string }[]>`
         insert into questions (course_id, level_id, position, text, type, points)
-        values (${copy.id}, ${q.level_id}, ${q.position}, ${q.text}, ${q.type}, ${q.points}) returning id`
+        values (${copy.id}, ${q.level_id ? levelMap.get(q.level_id)! : null}, ${q.position}, ${q.text}, ${q.type}, ${q.points})
+        returning id`
       await tx`
-        insert into options (question_id, position, text, is_correct)
-        select ${nq.id}, position, text, is_correct from options where question_id = ${q.id}`
+        insert into options (question_id, position, text, is_correct, match_text)
+        select ${nq.id}, position, text, is_correct, match_text from options where question_id = ${q.id}`
     }
     await logActivity(tx, { actorUserId: user.id, action: 'course.duplicated', courseId: copy.id, details: { from_course_id: id } })
     return copy.id
