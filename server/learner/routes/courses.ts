@@ -3,6 +3,7 @@ import { logActivity } from '../../lib/activity.js'
 import { sql } from '../../lib/db.js'
 import { HttpError, uuidParam } from '../../lib/http.js'
 import type { AppEnv } from '../../lib/identity.js'
+import { isCoverPath, signedReadUrl } from '../../lib/storage.js'
 
 // Learner course list, enroll and course page (architecture.md 7.2, step C2).
 // Never returns correct answers, pass marks or pass/fail (AGENTS.md rule 6).
@@ -74,6 +75,24 @@ courses.get('/courses/:id', async (c) => {
   const user = c.get('user')
   await sql()`select auto_submit_overdue(${id})`
   return c.json(await coursePage(id, user.id))
+})
+
+// The course's cover image (9.12): a redirect to a short-lived signed URL.
+// Only for courses I can see (published, or ones I'm enrolled in); 404 when
+// there is no cover. The signed URL is all the browser gets.
+courses.get('/courses/:id/cover', async (c) => {
+  const id = uuidParam(c, 'id')
+  const user = c.get('user')
+  const [course] = await sql()<{ cover_path: string | null }[]>`
+    select c.cover_path from courses c
+    where c.id = ${id}
+      and (c.status = 'published'
+           or exists (select 1 from enrollments e where e.course_id = c.id and e.user_id = ${user.id}))`
+  if (!course?.cover_path || !isCoverPath(course.cover_path)) throw new HttpError(404, 'not_found')
+  const url = await signedReadUrl('covers', course.cover_path)
+  // The signed URL works for 10 minutes; let the browser reuse the redirect for 5.
+  c.header('cache-control', 'private, max-age=300')
+  return c.redirect(url, 302)
 })
 
 async function coursePage(courseId: string, userId: string) {

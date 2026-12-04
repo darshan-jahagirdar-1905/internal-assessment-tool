@@ -7,6 +7,8 @@
 // - YouTube's oEmbed check is answered in this process, so publishing doesn't
 //   depend on YouTube or the network (ids starting "ok" are embeddable,
 //   "gone" don't exist, anything else has embedding turned off).
+// - Supabase Storage is answered in this process too (storage-stub.ts), so
+//   file uploads and signed URLs work without the network.
 // - A little set-up goes straight to the database: making the test admin an
 //   admin, and giving a learner a name.
 //
@@ -19,6 +21,7 @@ import { serve } from '@hono/node-server'
 import postgres from 'postgres'
 import { app } from '../../server/app.js'
 import { sql as appSql } from '../../server/lib/db.js'
+import { answerStorage, STORAGE_KEY, STORAGE_URL } from './storage-stub.js'
 
 const url = process.env.DATABASE_URL
 if (!url) throw new Error('Set DATABASE_URL to a local database (see AGENTS.md section 8).')
@@ -29,8 +32,10 @@ if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(dbHost)) {
 process.env.TEST_SIGNIN = 'on'
 process.env.ALLOWED_EMAIL_DOMAINS = 'transfunnel.com'
 delete process.env.VERCEL_ENV
+process.env.SUPABASE_URL = STORAGE_URL
+process.env.SUPABASE_SECRET_KEY = STORAGE_KEY
 
-// --- YouTube oEmbed, answered here -----------------------------------------
+// --- YouTube oEmbed and Storage, answered here ------------------------------
 
 const realFetch = globalThis.fetch
 globalThis.fetch = async (input, init) => {
@@ -42,6 +47,7 @@ globalThis.fetch = async (input, init) => {
     if (id.startsWith('gone')) return new Response('Not Found', { status: 404 })
     return new Response('Unauthorized', { status: 401 })
   }
+  if (href.startsWith(`${STORAGE_URL}/`)) return answerStorage(href, init)
   return realFetch(input, init)
 }
 
@@ -136,6 +142,7 @@ export class Client {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: 'manual', // file routes answer 302 to a signed URL; tests look at it
     })
     // Keep a byte-order mark if there is one (the CSV export starts with it).
     const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await res.arrayBuffer())
@@ -172,6 +179,16 @@ export async function admin(name = 'admin'): Promise<Client> {
   await client.expect(200, 'GET', '/me')
   await db`update users set role = 'admin' where email = ${client.user}`
   return client
+}
+
+// Covers can't be saved through the API until P7, so the tests set one here.
+export async function setCoverPath(courseId: string, coverPath: string | null): Promise<void> {
+  await db`update courses set cover_path = ${coverPath} where id = ${courseId}`
+}
+
+export async function activity(courseId: string, action: string): Promise<{ actor_user_id: string; details: Json }[]> {
+  return db<{ actor_user_id: string; details: Json }[]>`
+    select actor_user_id, details from activity_log where course_id = ${courseId} and action = ${action} order by created_at`
 }
 
 export async function setFullName(user: string, fullName: string): Promise<void> {

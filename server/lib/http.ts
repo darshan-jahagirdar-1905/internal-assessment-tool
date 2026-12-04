@@ -4,9 +4,9 @@ import type { z, ZodError, ZodType } from 'zod'
 // Small helpers so every route answers errors the same way.
 
 export class HttpError extends Error {
-  readonly status: 400 | 403 | 404 | 409 | 422
+  readonly status: 400 | 403 | 404 | 409 | 422 | 502 | 503
   readonly details?: unknown
-  constructor(status: 400 | 403 | 404 | 409 | 422, code: string, details?: unknown) {
+  constructor(status: 400 | 403 | 404 | 409 | 422 | 502 | 503, code: string, details?: unknown) {
     super(code)
     this.status = status
     this.details = details

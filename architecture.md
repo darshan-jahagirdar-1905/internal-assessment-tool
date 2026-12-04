@@ -25,7 +25,7 @@
 
 ### 0.3 V1 as built: where the code still differs from this document
 
-V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
+V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Since P4 the private Storage buckets (6.3) and the file routes (`POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`, `GET /courses/:id/cover`) are live on the server; no screen uses them until P7 and P8 save covers and file items. Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
 
 | Area | V1 code today | V2 (this document) | Changed by |
 |---|---|---|---|
@@ -33,7 +33,6 @@ V1 is on production at https://internal-assessment-tool.vercel.app (last V1 comm
 | Module quiz | Answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong. Since P3 the database has `check_quiz_question` and `level_cleared` (which also counts a V1 passed try), but no route calls it yet | One question at a time, fix and re-check until right (9.8) | P5, P6 (V1 parts removed in P9) |
 | Question types | `single` and `multiple` only on screen and in the API. Since P3 the database checks and scores all seven (`mark_answer`), but nothing writes the new types yet | Seven types (9.10) | P5, P7 |
 | Points and ranks | Since P3 the database functions award points (videos, items, module-quiz checks, module bonus, final test, course bonus; the V1 level quiz pays nothing), but no screen shows them | 9.11 | P5, P6 |
-| Files | None; Supabase is used only as the database | Private Supabase Storage buckets (9.12) | P4 |
 | Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`) | Create course, 4 steps (9.13) | P7, P8 |
 | Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
 | Results | Level quiz tries, first-try passes, average tries; CSV column "Levels passed" | Modules cleared, % right first time (7.3, 9.6) | P7, P8 |
@@ -133,7 +132,7 @@ Any other package needs approval first (`AGENTS.md` section 5).
 | `SUPABASE_URL` | Vercel, server only (from P4) | The Supabase project URL, for the Storage API |
 | `SUPABASE_SECRET_KEY` | Vercel, server only, Sensitive (from P4) | A Supabase secret API key, used only by the API to create signed Storage URLs. Full project access, like `DATABASE_URL` |
 
-All server variables are set by a person in Vercel, never pasted in chat or committed. `ADMIN_PASSWORD`, `SUPABASE_SECRET`, `PUBLISHABLE_KEY` and `PROJECT_URL` also exist in Vercel and are unused (decision, 4 Nov 2026); before adding the two Storage variables in P4, check whether `PROJECT_URL` and `SUPABASE_SECRET` already hold the right values.
+All server variables are set by a person in Vercel, never pasted in chat or committed. `ADMIN_PASSWORD`, `SUPABASE_SECRET`, `PUBLISHABLE_KEY` and `PROJECT_URL` also exist in Vercel and are unused (decision, 4 Nov 2026). In P4 the two Storage variables were added fresh rather than reusing `PROJECT_URL` and `SUPABASE_SECRET`, whose values couldn't be checked. `SUPABASE_SECRET_KEY` is sent only in the Storage API's `apikey` header (a secret key is not a JWT, so never as a bearer token). Without either variable the file routes answer 503 `storage_not_configured`.
 
 The frontend needs **no** environment variables. Anything prefixed `VITE_` is bundled into the browser, so never give a server variable a `VITE_` prefix.
 
@@ -593,6 +592,8 @@ revoke execute on function start_attempt(uuid) from public, anon, authenticated;
 - [ ] Using only the anon key, `insert`/`update`/`delete` fails on each table.
 - [ ] Using only the anon key, calling each database function through `rpc()` returns *permission denied*.
 - [ ] Using only the anon key, listing or downloading from each Storage bucket fails.
+- [ ] Supabase dashboard › Storage: the three buckets of 6.3 are private, have exactly the types and size limits listed there, and have **no policies** (`scripts/check-rls.sql` can't see Storage, so this is checked by hand, or with `select id, public, file_size_limit, allowed_mime_types from storage.buckets` and `select count(*) from pg_policies where schemaname = 'storage'`, which must be 0).
+- [ ] As a learner, `POST /api/admin/courses/<id>/files` and `GET /api/admin/courses/<id>/files/...` answer 403.
 - [ ] The frontend build contains no server secrets (search the built JS for `postgres://`, `DATABASE_URL` and `sb_secret`).
 - [ ] In the browser network tab during a course, no response contains `is_correct`, `match_text`, `points_awarded`, `pass_percentage`, the final test's pass/fail, a correct order or an accepted blank.
 - [ ] Signed in as learner A, no request returns learner B's enrollments, progress, checks, points or attempts.
@@ -600,7 +601,7 @@ revoke execute on function start_attempt(uuid) from public, anon, authenticated;
 - [ ] Signing in with an email outside `ALLOWED_EMAIL_DOMAINS` creates no session.
 - [ ] A POST to the API from another origin is refused.
 
-### 6.3 File storage buckets (from P4)
+### 6.3 File storage buckets (set up 4 Dec 2026, P4)
 
 | Bucket | Holds | Allowed types | Max size |
 |---|---|---|---|
@@ -608,7 +609,7 @@ revoke execute on function start_attempt(uuid) from public, anon, authenticated;
 | `documents` | Document items | PDF | 5 MB |
 | `slides` | Slides items (decks saved as PDF) | PDF | 15 MB |
 
-Type and size limits are set **on each bucket**, so Storage itself refuses anything else. Object paths are chosen by the API: `<course id>/<random uuid>.<ext>`, never the uploader's file name. Supabase Free allows 50 MB per file and 1 GB in total for the organisation (this is its only project), plus about 10 GB of downloads a month. How upload and viewing work: 9.12.
+Type and size limits are set **on each bucket**, so Storage itself refuses anything else. The API checks the same limits first (`server/lib/storage.ts`, `BUCKETS`; 5 MB = 5,242,880 bytes): the wrong type answers 422 `file_type_not_allowed`, too large 422 `file_too_large`, both with the limit. Object paths are chosen by the API: `<course id>/<random uuid>.<ext>`, never the uploader's file name. Supabase Free allows 50 MB per file and 1 GB in total for the organisation (this is its only project), plus about 10 GB of downloads a month. How upload and viewing work: 9.12.
 
 ---
 
@@ -673,8 +674,8 @@ Every route checks that the course, item, question or attempt belongs to an enro
 | `PUT /courses/:id` | **V2 changed.** Title, description, due date, category, `cover_path`, pass mark, `build_step` (draft only; `build_step` never goes down) |
 | `PUT /courses/:id/pass-mark` | Change the pass mark of a published course; pass/fail updates for everyone straight away; logged as `course.pass_mark_changed` |
 | `GET /courses/:id/cover` | **V2 new.** Redirect to a signed URL for the cover (drafts included) |
-| `POST /courses/:id/files` | **V2 new.** Body: `{ bucket: 'covers' \| 'documents' \| 'slides', content_type, size }`. Draft courses only; checks the type and size against 6.3, picks the path and returns `{ path, upload_url }` (a signed upload URL valid a few minutes). Logged as `file.upload_started` |
-| `GET /courses/:id/files/:bucket/:name` | **V2 new.** Redirect to a signed URL for one of the course's files, for the builder and the preview |
+| `POST /courses/:id/files` | **V2 new.** Body: `{ bucket: 'covers' \| 'documents' \| 'slides', content_type, size }`. Draft courses only (409 `not_draft`); checks the type and size against 6.3 (422), picks the path and returns 201 `{ bucket, path, upload_url }`. The signed upload URL writes that one path only, once; Storage fixes its lifetime at 2 hours. Logged as `file.upload_started` |
+| `GET /courses/:id/files/:bucket/:name` | **V2 new.** Redirect (302, `no-store`) to a 10-minute signed URL for the file `<course id>/<name>` in that bucket, for the builder and the preview. `name` must be `<uuid>.<ext>` with an extension the bucket accepts; 404 otherwise or when the file isn't there |
 | `POST /videos/check` | Body: `{ url }`. Returns the YouTube id and title, and whether the video can be embedded |
 | `PUT /courses/:id/content` | **V2 changed.** Body: `{ modules: [{ title, goal, items[], questions[] }], final_questions[] }`. Replaces the whole path in one transaction (draft only): modules in order, each module's items in order (with video durations, uploaded file paths, reading text, link addresses) and quiz questions of any type, and the final test. The builder saves through this |
 | `GET /courses/:id/preview` | **V2 new.** The course as a learner would see it (the learner shape of 7.2), everything unlocked, nothing recorded. The preview checks answers in the browser with the admin's own copy of the key |
@@ -896,7 +897,7 @@ Points are for learners only, a game-like layer. They never affect scores, pass/
 
 - **Upload (admins, draft courses only):**
   1. The builder asks `POST /admin/courses/:id/files` for an upload link, giving the bucket, type and size.
-  2. The API checks the admin role, the draft, the type and the size (6.3), picks the path and returns a signed upload URL valid a few minutes.
+  2. The API checks the admin role, the draft, the type and the size (6.3), picks the path and returns a signed upload URL for that one path (Storage gives it a fixed 2-hour lifetime; it can be used once).
   3. The browser uploads the file straight to Storage. This also avoids Vercel's 4.5 MB request limit.
   4. The builder then saves the path in the course (`cover_path`) or the item (`file_path`). Covers are shrunk in the browser (canvas, longest side 1600 px, JPEG or WebP) before upload.
 - **Viewing:**
