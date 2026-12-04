@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { enroll, getCoursePage, type CourseLevel, type CoursePage as Course } from '../../api/learnerApi.ts'
+import { enroll, getCoursePage, type CourseItem, type CourseLevel, type CoursePage as Course } from '../../api/learnerApi.ts'
 import { Badge, Card, EmptyState } from '../../components/ui.tsx'
 import { Icon } from '../../components/Icon.tsx'
-import { formatDuration } from '../../lib/youtube.ts'
 import { dueText } from './courseFormat.ts'
-import { ProgressBar } from './courseUi.tsx'
+import { currentStep, itemMeta, itemPath, moduleDone, quizPath, testPath } from './coursePath.ts'
+import { CourseCover, ItemIcon, ProgressBar } from './courseUi.tsx'
 
-// Course page: the level path (architecture.md 9.8, step L3). Each level shows
-// its videos, then its quiz; the final test comes last. A course with a single
-// level and no level quiz (made before levels) shows a plain video list.
+// Course page (architecture.md 8, 9.8, 9.9): points earned of available,
+// then the module path. Cleared modules fold to one line, the current module
+// shows its items (Resume on the next one) and its quiz, later modules show
+// what they hold; the final test comes last.
 
-type CourseVideo = Course['videos'][number]
+type ModuleState = 'cleared' | 'current' | 'locked' | 'preview'
 
 function CoursePage() {
   const { id = '' } = useParams()
@@ -39,94 +40,120 @@ function CoursePage() {
     }
   }
 
-  const done = course.videos.filter((v) => v.completed).length
-  const a = course.assessment
-  const hasPath = course.levels.length > 1 || course.levels.some((l) => l.quiz.question_count > 0)
-  const passedLevels = course.levels.filter((l) => l.passed).length
-  const videoById = new Map(course.videos.map((v) => [v.id, v]))
+  const enrolled = Boolean(course.enrollment)
+  const step = currentStep(course)
+  const itemCount = course.levels.reduce((sum, l) => sum + l.items.length, 0)
+  const cleared = course.levels.filter(moduleDone).length
+  const pct = course.points.available > 0 ? Math.round((course.points.earned * 100) / course.points.available) : 0
+  const testState = course.assessment.state
+  // The current module: the first one not done.
+  const current = course.levels.find((l) => !moduleDone(l))
+
+  function stateOf(level: CourseLevel): ModuleState {
+    if (!enrolled) return 'preview'
+    if (moduleDone(level)) return 'cleared'
+    return level === current && (level.unlocked || level.items.some((i) => i.unlocked)) ? 'current' : 'locked'
+  }
 
   return (
     <div className="stack">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <p style={{ margin: 0 }}><Link to="/">← My courses</Link></p>
+          <p style={{ margin: 0 }}><Link to="/">← My learning</Link></p>
           <h1>{course.title}</h1>
           {dueText(course.due_at) && <p className={course.past_due ? 'error-text' : 'muted'} style={{ margin: 0 }}>{dueText(course.due_at)}</p>}
         </div>
-        {!course.enrollment && course.status === 'published' && !course.past_due && (
+        {!enrolled && course.status === 'published' && !course.past_due && (
           <button className="button button-primary" onClick={() => void onEnroll()} disabled={enrolling}>
             {enrolling ? 'Enrolling…' : 'Enroll'}
           </button>
         )}
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
-      {course.status === 'archived' && <div className="alert alert-info">This course has been closed. Your results are kept.</div>}
-      {course.description && <Card><p style={{ margin: 0 }}>{course.description}</p></Card>}
-
-      {hasPath ? (
-        <>
-          <p className="muted" style={{ margin: 0 }}>
-            {course.enrollment
-              ? `${passedLevels} of ${course.levels.length} levels passed · ${done} of ${course.videos.length} videos watched`
-              : `${course.levels.length} levels. Enroll to start: watch each level's videos, then pass its quiz to unlock the next level.`}
-          </p>
-          <ol className="level-path">
-            {course.levels.map((level) => (
-              <LevelNode
-                key={level.id}
-                course={course}
-                level={level}
-                videos={level.video_ids.map((vid) => videoById.get(vid)).filter((v): v is CourseVideo => Boolean(v))}
-              />
-            ))}
-            <li className={`level-node is-final${a.state === 'locked' || a.state === 'not_enrolled' ? ' is-locked' : ''}`}>
-              <span className="level-marker" aria-hidden="true">
-                {a.state === 'completed' ? <Icon name="check" /> : <Icon name="chart" />}
-              </span>
-              <AssessmentCard course={course} />
-            </li>
-          </ol>
-        </>
-      ) : (
-        <>
-          <Card title={`Videos · ${done} of ${course.videos.length} watched`}>
-            {!course.enrollment && <p className="muted" style={{ marginTop: 0 }}>Enroll to start watching. Each video must be watched to 80% before the next one unlocks.</p>}
-            <VideoList course={course} videos={course.videos} />
-          </Card>
-          <AssessmentCard course={course} />
-        </>
+      {course.status === 'archived' && <div className="alert alert-info">This course has been closed. Your results are kept, and you can still open what you reached.</div>}
+      {course.status === 'published' && course.past_due && enrolled && (
+        <div className="alert alert-info">This course is past its due date. You can still open what you reached, but nothing more is recorded.</div>
       )}
+
+      {(course.has_cover || course.description) && (
+        <Card>
+          {course.has_cover && <CourseCover courseId={course.id} />}
+          {course.description && <p style={{ margin: 0 }}>{course.description}</p>}
+        </Card>
+      )}
+
+      <Card>
+        {enrolled ? (
+          <div className="course-summary">
+            <div className="grow">
+              <strong>{course.points.earned} of {course.points.available} pts</strong>
+              <ProgressBar value={pct} label={`${course.title} points`} />
+              <p className="muted" style={{ margin: 'var(--space-2) 0 0' }}>
+                {cleared} of {course.levels.length} module{course.levels.length === 1 ? '' : 's'} cleared
+              </p>
+            </div>
+            {step && <Link className="button button-primary" to={step.to}>{step.kind === 'test' ? 'Go to the final test' : 'Resume'}</Link>}
+          </div>
+        ) : (
+          <p style={{ margin: 0 }}>
+            {course.levels.length} module{course.levels.length === 1 ? '' : 's'} · {itemCount} item{itemCount === 1 ? '' : 's'} · up to {course.points.available} pts.
+            {course.status === 'published' && !course.past_due ? ' Enroll to start: work through each module, then clear its quiz to unlock the next.' : ''}
+          </p>
+        )}
+      </Card>
+
+      <ol className="level-path">
+        {course.levels.map((level, index) => (
+          <ModuleNode key={level.id} course={course} level={level} number={index + 1} state={stateOf(level)} nextItemId={step?.kind === 'item' ? step.item.id : null} />
+        ))}
+        <li className={`level-node is-final${testState === 'locked' || testState === 'not_enrolled' ? ' is-locked' : ''}`}>
+          <span className="level-marker" aria-hidden="true">
+            {testState === 'completed' ? <Icon name="check" /> : <Icon name="chart" />}
+          </span>
+          <FinalTestCard course={course} />
+        </li>
+      </ol>
     </div>
   )
 }
 
-function LevelNode({ course, level, videos }: { course: Course; level: CourseLevel; videos: CourseVideo[] }) {
-  const enrolled = Boolean(course.enrollment)
-  const state = level.passed ? 'passed' : level.unlocked ? 'open' : 'locked'
-  const previous = course.levels.find((l) => l.position < level.position && !l.passed)
+function ModuleNode(props: { course: Course; level: CourseLevel; number: number; state: ModuleState; nextItemId: string | null }) {
+  const { course, level, number, state } = props
+  const marker = state === 'cleared' ? <Icon name="check" /> : state === 'locked' ? <span className="lock">🔒</span> : <strong>{number}</strong>
+  const counts = `${level.items.length} item${level.items.length === 1 ? '' : 's'}${level.quiz.question_count > 0 ? ` · quiz of ${level.quiz.question_count} question${level.quiz.question_count === 1 ? '' : 's'}` : ''}`
+  const nodeClass = state === 'cleared' ? 'is-passed' : state === 'current' ? 'is-open' : state === 'locked' ? 'is-locked' : ''
+
   return (
-    <li className={`level-node is-${state}`}>
-      <span className="level-marker" aria-hidden="true">
-        {state === 'passed' ? <Icon name="check" /> : state === 'locked' ? <span className="lock">🔒</span> : <strong>{level.position}</strong>}
-      </span>
+    <li className={`level-node ${nodeClass}`}>
+      <span className="level-marker" aria-hidden="true">{marker}</span>
       <Card>
         <div className="level-head">
           <div>
-            <div className="muted level-kicker">Level {level.position}</div>
+            <div className="muted level-kicker">Module {number}</div>
             <h2 className="level-title">{level.title}</h2>
+            {level.goal && state !== 'cleared' && <p className="muted" style={{ margin: 0 }}>{level.goal}</p>}
           </div>
-          {state === 'passed' && <Badge tone="ok">Passed</Badge>}
-          {state === 'open' && enrolled && <Badge tone="warn">In progress</Badge>}
+          {state === 'cleared' && <Badge tone="ok">Cleared · {level.points.earned} pts</Badge>}
+          {state === 'current' && <Badge tone="warn">{level.points.earned} of {level.points.available} pts</Badge>}
         </div>
-        {state === 'locked' && enrolled ? (
-          <p className="muted" style={{ margin: 0 }}>
-            Pass {previous ? `Level ${previous.position}` : 'the previous level'} to unlock · {videos.length} video{videos.length === 1 ? '' : 's'}
-            {level.quiz.question_count > 0 ? ` and a ${level.quiz.question_count}-question quiz` : ''}
-          </p>
-        ) : (
-          <>
-            <VideoList course={course} videos={videos} />
+        {state === 'cleared' && (
+          <details className="module-details">
+            <summary>Show items</summary>
+            <ItemList course={course} items={level.items} nextItemId={null} />
             {level.quiz.question_count > 0 && <QuizRow course={course} level={level} />}
+          </details>
+        )}
+        {state === 'current' && (
+          <>
+            <ItemList course={course} items={level.items} nextItemId={props.nextItemId} />
+            {level.quiz.question_count > 0 && <QuizRow course={course} level={level} />}
+          </>
+        )}
+        {state === 'locked' && <p className="muted" style={{ margin: 0 }}>{counts} · clear the module before it to unlock</p>}
+        {state === 'preview' && (
+          <>
+            <ItemList course={course} items={level.items} nextItemId={null} />
+            {level.quiz.question_count > 0 && <p className="muted" style={{ margin: 'var(--space-2) 0 0' }}>Then a quiz of {level.quiz.question_count} question{level.quiz.question_count === 1 ? '' : 's'}</p>}
           </>
         )}
       </Card>
@@ -134,72 +161,91 @@ function LevelNode({ course, level, videos }: { course: Course; level: CourseLev
   )
 }
 
+function ItemList({ course, items, nextItemId }: { course: Course; items: CourseItem[]; nextItemId: string | null }) {
+  const enrolled = Boolean(course.enrollment)
+  return (
+    <ol className="video-list">
+      {items.map((item) => {
+        const locked = !item.unlocked
+        const watched = item.video?.watched_pct ?? 0
+        const to = itemPath(course.id, item)
+        return (
+          <li key={item.id} className={`video-row${enrolled && locked ? ' is-locked' : ''}`}>
+            <span className="video-status" aria-hidden="true">
+              {item.done ? <Icon name="check" /> : enrolled && locked ? <span className="lock">🔒</span> : <ItemIcon kind={item.kind} />}
+            </span>
+            <div className="grow">
+              <div className="video-title">{item.title}</div>
+              <div className="muted">
+                {itemMeta(item)} · {item.points} pts
+                {item.kind === 'video' && watched > 0 && !item.done ? ` · ${watched}% watched` : ''}
+              </div>
+              {item.kind === 'video' && !item.done && watched > 0 && <ProgressBar value={watched} label={`${item.title} watched`} />}
+            </div>
+            {enrolled && (
+              <span>
+                {item.done ? (
+                  <span className="row-actions">
+                    <Badge tone="ok">Done</Badge>
+                    <Link className="button button-secondary button-small" to={to}>{item.kind === 'video' ? 'Watch again' : 'Open again'}</Link>
+                  </span>
+                ) : locked ? (
+                  <span className="muted">Locked</span>
+                ) : (
+                  <Link className={`button button-small ${item.id === nextItemId ? 'button-primary' : 'button-secondary'}`} to={to}>
+                    {item.id === nextItemId ? 'Resume' : 'Open'}
+                  </Link>
+                )}
+              </span>
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 function QuizRow({ course, level }: { course: Course; level: CourseLevel }) {
   const q = level.quiz
-  const to = `/courses/${course.id}/levels/${level.id}/quiz`
+  const to = quizPath(course.id, level.id)
   return (
-    <div className={`video-row quiz-row${q.unlocked ? '' : ' is-locked'}`}>
-      <span className="video-status" aria-hidden="true">{q.passed ? <Icon name="check" /> : <Icon name="layers" />}</span>
+    <div className={`video-row quiz-row${q.unlocked || q.cleared ? '' : ' is-locked'}`}>
+      <span className="video-status" aria-hidden="true">{q.cleared ? <Icon name="check" /> : <Icon name="layers" />}</span>
       <div className="grow">
-        <div className="video-title">Level quiz</div>
+        <div className="video-title">Module quiz</div>
         <div className="muted">
-          {q.question_count} question{q.question_count === 1 ? '' : 's'} · all correct to pass, as many tries as you need
-          {q.tries > 0 && !q.passed ? ` · ${q.tries} tr${q.tries === 1 ? 'y' : 'ies'} so far` : ''}
+          {q.question_count} question{q.question_count === 1 ? '' : 's'}, one at a time · get each one right to clear the module
+          {!q.cleared && q.solved_count > 0 ? ` · ${q.solved_count} of ${q.question_count} solved` : ''}
         </div>
       </div>
       <span>
-        {q.passed ? <span className="row-actions"><Badge tone="ok">Passed</Badge><Link className="button button-secondary button-small" to={to}>Practise again</Link></span>
-          : q.unlocked ? <Link className="button button-primary button-small" to={to}>{q.tries > 0 ? 'Try again' : 'Take the quiz'}</Link>
-          : <span className="muted">{course.enrollment ? 'Watch the videos first' : 'Locked'}</span>}
+        {q.cleared ? <span className="row-actions"><Badge tone="ok">Cleared</Badge><Link className="button button-secondary button-small" to={to}>Practise</Link></span>
+          : q.unlocked ? <Link className="button button-primary button-small" to={to}>{q.solved_count > 0 ? 'Continue the quiz' : 'Take the quiz'}</Link>
+          : <span className="muted">Finish the items first</span>}
       </span>
     </div>
   )
 }
 
-function VideoList({ course, videos }: { course: Course; videos: CourseVideo[] }) {
-  return (
-    <ol className="video-list">
-      {videos.map((v) => (
-        <li key={v.id} className={`video-row${v.locked ? ' is-locked' : ''}`}>
-          <span className="video-status" aria-hidden="true">
-            {v.completed ? <Icon name="check" /> : v.locked ? <span className="lock">🔒</span> : <Icon name="play" />}
-          </span>
-          <div className="grow">
-            <div className="video-title">{v.title}</div>
-            <div className="muted">{formatDuration(v.duration_seconds)}{v.watched_pct > 0 && !v.completed ? ` · ${v.watched_pct}% watched` : ''}</div>
-            {!v.locked && !v.completed && v.watched_pct > 0 && <ProgressBar value={v.watched_pct} label={`${v.title} watched`} />}
-          </div>
-          <span>
-            {v.completed ? <span className="row-actions"><Badge tone="ok">Watched</Badge><Link className="button button-secondary button-small" to={`/courses/${course.id}/videos/${v.id}`}>Watch again</Link></span>
-              : v.locked ? <span className="muted">{course.enrollment ? 'Watch the previous video first' : 'Locked'}</span>
-              : <Link className="button button-secondary button-small" to={`/courses/${course.id}/videos/${v.id}`}>{v.watched_pct > 0 ? 'Continue' : 'Watch'}</Link>}
-          </span>
-        </li>
-      ))}
-    </ol>
-  )
-}
-
-function AssessmentCard({ course }: { course: Course }) {
+function FinalTestCard({ course }: { course: Course }) {
   const a = course.assessment
-  const hasLevels = course.levels.some((l) => l.quiz.question_count > 0)
   return (
-    <Card title={hasLevels ? 'Final test' : 'Assessment'}>
-      <p style={{ marginTop: 0 }}>{a.question_count} question{a.question_count === 1 ? '' : 's'}. You can take it once; this is your score for the course.</p>
-      {a.state === 'not_enrolled' && <p className="muted">Enroll and work through the course to unlock it.</p>}
-      {a.state === 'locked' && (
-        <p className="muted">{hasLevels ? 'Unlocks when you’ve passed every level.' : 'Unlocks when you’ve watched every video (at least 80% of each).'}</p>
-      )}
+    <Card title="Final test">
+      <p style={{ marginTop: 0 }}>
+        {a.question_count} question{a.question_count === 1 ? '' : 's'} · up to 100 pts. You can take it once; this is your score for the course.
+      </p>
+      {a.state === 'not_enrolled' && <p className="muted" style={{ marginBottom: 0 }}>Enroll and work through the course to unlock it.</p>}
+      {a.state === 'locked' && <p className="muted" style={{ marginBottom: 0 }}>Unlocks when you’ve cleared every module.</p>}
       {(a.state === 'available' || a.state === 'in_progress') && (
         <div className="row-actions">
-          <Link className="button button-primary" to={`/courses/${course.id}/assessment`}>{a.state === 'available' ? (hasLevels ? 'Go to the final test' : 'Go to the assessment') : 'Continue'}</Link>
+          <Link className="button button-primary" to={testPath(course.id)}>{a.state === 'available' ? 'Go to the final test' : 'Continue the final test'}</Link>
           <span className="muted">{a.state === 'available' ? 'Ready when you are.' : 'Your answers so far are saved.'}</span>
         </div>
       )}
       {a.state === 'completed' && a.score_pct !== null && (
         <div className="score"><span className="stat-value">{a.score_pct}%</span><span className="muted">Your score</span></div>
       )}
-      {a.state === 'closed' && <p className="muted">This test is closed.</p>}
+      {a.state === 'closed' && <p className="muted" style={{ marginBottom: 0 }}>This test is closed.</p>}
     </Card>
   )
 }

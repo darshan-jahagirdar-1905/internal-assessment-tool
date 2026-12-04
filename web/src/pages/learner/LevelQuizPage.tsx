@@ -1,74 +1,103 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client.ts'
-import {
-  getLevelQuiz, submitLevelQuiz,
-  type AttemptQuestion, type LevelQuiz, type LevelQuizResult,
-} from '../../api/learnerApi.ts'
-import { Badge, Card, EmptyState } from '../../components/ui.tsx'
+import { checkQuizQuestion, getLevelQuiz, type AttemptQuestion, type LevelQuiz, type QuizCheck } from '../../api/learnerApi.ts'
+import { Card, EmptyState } from '../../components/ui.tsx'
+import { useRefreshMe } from '../../lib/sessionContext.ts'
+import { coursePath, testPath } from './coursePath.ts'
+import { PointsEarned, ProgressBar } from './courseUi.tsx'
+import { QuestionInput, QuestionText } from './QuestionInput.tsx'
+import { checkResponse, emptyAnswer, isAnswered, typeHint, type Answer, type Marks } from './questionAnswers.ts'
 
-// A level quiz (architecture.md 9.8, step L3): answer every question, check,
-// see the score and which questions were wrong (never the right option), then
-// try again with the questions and options reshuffled. All correct passes the
-// level and unlocks the next one.
+// A module quiz (architecture.md 8, 9.8): one question at a time. Answer,
+// Check, and see whether it's right or which parts of your own answer are
+// wrong (never the correct answer); fix it and check again as often as
+// needed. Solved questions stay solved. When every question is solved the
+// module is cleared. A cleared module's quiz opens as practice: checked the
+// same way, nothing stored or earned.
 
-function shuffled<T>(items: T[]): T[] {
-  const copy = [...items]
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[copy[i], copy[j]] = [copy[j], copy[i]]
-  }
-  return copy
+const REFUSALS: Record<string, string> = {
+  level_locked: 'Clear the module before this one first.',
+  items_not_done: 'Finish this module’s items first.',
+  past_due: 'This course is past its due date, so the quiz is closed.',
+  course_not_open: 'This course is closed, so the quiz is closed.',
 }
 
-function reshuffle(questions: AttemptQuestion[]): AttemptQuestion[] {
-  return shuffled(questions).map((q) => ({ ...q, options: shuffled(q.options) }))
-}
-
-const LOCKED: Record<string, string> = {
-  level_locked: 'Pass the previous level first.',
-  videos_not_done: 'Watch this level’s videos first (at least 80% of each).',
-  past_due: 'This course is past its due date.',
-  course_not_open: 'This course is closed.',
-}
+type Feedback = { questionId: string; correct: boolean; points: number; missed: boolean }
 
 function LevelQuizPage() {
   const { id = '', levelId = '' } = useParams()
   const [quiz, setQuiz] = useState<LevelQuiz | null>(null)
-  const [questions, setQuestions] = useState<AttemptQuestion[]>([])
-  const [answers, setAnswers] = useState<Record<string, string[]>>({})
-  const [result, setResult] = useState<LevelQuizResult | null>(null)
   const [blocked, setBlocked] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [checking, setChecking] = useState(false)
-
-  const load = useCallback(async () => {
-    try {
-      const q = await getLevelQuiz(levelId)
-      setQuiz(q)
-      setQuestions(q.questions)
-    } catch (err) {
-      setBlocked(err instanceof ApiError && LOCKED[err.message] ? LOCKED[err.message] : 'This quiz isn’t available.')
-    }
-  }, [levelId])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    setQuiz(null)
+    setBlocked(null)
+    getLevelQuiz(levelId)
+      .then(setQuiz)
+      .catch((err: unknown) => {
+        setBlocked(err instanceof ApiError && REFUSALS[err.message] ? REFUSALS[err.message] : 'This quiz isn’t available.')
+      })
+  }, [levelId])
 
-  const back = <p style={{ margin: 0 }}><Link to={`/courses/${id}`}>← Back to the course</Link></p>
+  const back = <p style={{ margin: 0 }}><Link to={coursePath(id)}>← Back to the course</Link></p>
   if (blocked) return <div className="stack">{back}<EmptyState title="Quiz locked" text={blocked} /></div>
   if (!quiz) return <p className="muted">Loading…</p>
+  if (quiz.questions.length === 0) return <div className="stack">{back}<EmptyState title="No quiz" text="This module has no quiz questions." /></div>
+  return <Quiz key={quiz.level.id} quiz={quiz} courseId={id} back={back} />
+}
 
-  const answered = questions.filter((q) => (answers[q.id] ?? []).length > 0).length
-  const wrong = new Set(result?.wrong_question_ids ?? [])
+function Quiz({ quiz, courseId, back }: { quiz: LevelQuiz; courseId: string; back: React.ReactNode }) {
+  const refreshMe = useRefreshMe()
+  const practice = quiz.practice
+  const questions = quiz.questions
+  // Practice goes through every question again; otherwise solved ones stay solved.
+  const [solved, setSolved] = useState<Set<string>>(() => new Set(practice ? [] : questions.filter((q) => q.solved).map((q) => q.id)))
+  const [currentId, setCurrentId] = useState(() => (questions.find((q) => !solved.has(q.id)) ?? questions[0]).id)
+  const [answers, setAnswers] = useState<Record<string, Answer>>(() => Object.fromEntries(questions.map((q) => [q.id, emptyAnswer(q)])))
+  const [marks, setMarks] = useState<Record<string, Marks>>({})
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const [earned, setEarned] = useState(0)
+  const [cleared, setCleared] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  function choose(q: AttemptQuestion, optionId: string, checked: boolean) {
-    if (result) return
-    setAnswers((a) => {
-      const current = a[q.id] ?? []
-      const next = q.type === 'single' ? [optionId] : checked ? [...current, optionId] : current.filter((o) => o !== optionId)
-      return { ...a, [q.id]: next }
+  const q = questions.find((x) => x.id === currentId) ?? questions[0]
+  const answer = answers[q.id]
+  const index = questions.indexOf(q)
+  const allDone = solved.size === questions.length
+  const right = feedback?.questionId === q.id && feedback.correct
+
+  // The next unsolved question after this one, going round.
+  function nextUnsolved(after: string, done: Set<string>): AttemptQuestion | null {
+    const from = questions.findIndex((x) => x.id === after)
+    for (let i = 1; i <= questions.length; i += 1) {
+      const candidate = questions[(from + i) % questions.length]
+      if (!done.has(candidate.id)) return candidate
+    }
+    return null
+  }
+
+  function goTo(next: AttemptQuestion) {
+    setCurrentId(next.id)
+    setFeedback(null)
+    setError(null)
+  }
+
+  function onAnswer(next: Answer) {
+    const previous = answers[q.id]
+    setAnswers((a) => ({ ...a, [q.id]: next }))
+    if (feedback?.questionId === q.id && !feedback.correct) setFeedback(null)
+    // After a change, only the marks that still describe the answer stay:
+    // options ruled out, and the pairs the learner didn't touch.
+    setMarks((m) => {
+      const old = m[q.id]
+      if (!old) return m
+      const kept: Marks = { ruledOut: old.ruledOut }
+      if (old.pairs && next.kind === 'pairs' && previous.kind === 'pairs') {
+        kept.pairs = Object.fromEntries(Object.entries(old.pairs).filter(([optionId]) => next.pairs[optionId] === previous.pairs[optionId]))
+      }
+      return { ...m, [q.id]: kept }
     })
   }
 
@@ -76,106 +105,148 @@ function LevelQuizPage() {
     setChecking(true)
     setError(null)
     try {
-      const r = await submitLevelQuiz(levelId, questions.map((q) => ({ question_id: q.id, selected_option_ids: answers[q.id] ?? [] })))
-      setResult(r)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      const r = await checkQuizQuestion(quiz.level.id, q.id, checkResponse(answer))
+      afterCheck(r)
     } catch (err) {
-      setError(err instanceof ApiError && LOCKED[err.message] ? LOCKED[err.message] : 'Could not check your answers. Try again.')
+      setError(
+        err instanceof ApiError && REFUSALS[err.message] ? REFUSALS[err.message]
+          : err instanceof ApiError && err.status === 401 ? 'Your session has ended. Sign in again; solved questions are kept.'
+          : 'Could not check your answer. Try again.',
+      )
     } finally {
       setChecking(false)
     }
   }
 
-  function onTryAgain() {
-    setResult(null)
-    setAnswers({})
-    setQuestions(reshuffle(quiz?.questions ?? []))
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+  function afterCheck(r: QuizCheck) {
+    if (r.points_earned > 0) {
+      setEarned((e) => e + r.points_earned)
+      refreshMe()
+    }
+    if (r.correct) {
+      setSolved((s) => new Set(s).add(q.id))
+      setMarks((m) => ({ ...m, [q.id]: {} }))
+      setFeedback({ questionId: q.id, correct: true, points: r.points_earned, missed: false })
+      if (r.module_cleared) setCleared(true)
+      return
+    }
+    const parts = r.parts
+    const m: Marks = { ruledOut: marks[q.id]?.ruledOut ?? [] }
+    let missed = false
+    if (answer.kind === 'options' && parts && !Array.isArray(parts) && 'selected' in parts) {
+      m.options = parts.selected as Record<string, boolean>
+      missed = Boolean(parts.missed)
+    } else if (answer.kind === 'options') {
+      // One-option types: the chosen option is wrong and can't be picked again.
+      m.ruledOut = [...(m.ruledOut ?? []), ...answer.ids]
+      setAnswers((a) => ({ ...a, [q.id]: { kind: 'options', ids: [] } }))
+    } else if (answer.kind === 'pairs' && parts && !Array.isArray(parts)) {
+      m.pairs = parts as Record<string, boolean>
+    } else if (answer.kind === 'order' && Array.isArray(parts)) {
+      m.positions = parts
+    }
+    setMarks((all) => ({ ...all, [q.id]: m }))
+    setFeedback({ questionId: q.id, correct: false, points: 0, missed })
   }
 
+  const nextModule = quiz.next_level
+  if (cleared || (allDone && !practice)) {
+    return (
+      <div className="stack">
+        {back}
+        <Card>
+          <div className="quiz-result is-passed" role="status">
+            <div className="stat-value">Module cleared</div>
+            <PointsEarned points={earned} />
+          </div>
+          <p>
+            {quiz.level.title}: every question right.{' '}
+            {nextModule ? `The next module, ${nextModule.title}, is unlocked.` : 'Every module is done: the final test is next.'}
+          </p>
+          <Link className="button button-primary" to={nextModule ? coursePath(courseId) : testPath(courseId)}>
+            {nextModule ? 'Continue to the next module' : 'Go to the final test'}
+          </Link>
+        </Card>
+      </div>
+    )
+  }
+  if (allDone && practice) {
+    return (
+      <div className="stack">
+        {back}
+        <Card>
+          <div className="quiz-result is-passed" role="status"><div className="stat-value">Practice done</div></div>
+          <p>Every question right again. Practice isn’t recorded and earns no points.</p>
+          <Link className="button button-primary" to={coursePath(courseId)}>Back to the course</Link>
+        </Card>
+      </div>
+    )
+  }
+
+  const pct = Math.round((solved.size * 100) / questions.length)
+  const next = nextUnsolved(q.id, solved)
+  const m = marks[q.id]
   return (
     <div className="stack">
       {back}
       <div>
-        <p className="muted" style={{ margin: 0 }}>{quiz.course.title} · Level {quiz.level.position}</p>
-        <h1 style={{ margin: 0 }}>{quiz.level.title}: level quiz</h1>
+        <p className="muted" style={{ margin: 0 }}>{quiz.course.title}</p>
+        <h1 style={{ margin: 0 }}>{quiz.level.title}: module quiz</h1>
+      </div>
+      {practice && <div className="alert alert-info">You’ve cleared this module. This is practice: answers are checked, but nothing is recorded or earned.</div>}
+
+      <div className="quiz-progress">
+        <span>{solved.size} of {questions.length} solved</span>
+        {earned > 0 && <span className="muted">{earned} pts earned</span>}
+        <ProgressBar value={pct} label="Questions solved" />
       </div>
 
-      {result && (result.passed ? (
-        <Card>
-          <div className="quiz-result is-passed" role="status">
-            <div className="stat-value">{result.correct_count} of {result.question_count}</div>
-            <div>
-              <strong>Level passed.</strong>{' '}
-              {quiz.next_level ? `Level ${quiz.level.position + 1}, ${quiz.next_level.title}, is unlocked.` : 'Every level is done: the final test is next.'}
-            </div>
-          </div>
-          <div className="row-actions" style={{ marginTop: 'var(--space-4)' }}>
-            <Link className="button button-primary" to={`/courses/${id}`}>{quiz.next_level ? 'Continue to the next level' : 'Go to the final test'}</Link>
-          </div>
-        </Card>
-      ) : (
-        <Card>
-          <div className="quiz-result" role="status">
-            <div className="stat-value">{result.correct_count} of {result.question_count}</div>
-            <div>
-              <strong>Not quite.</strong> {result.question_count - result.correct_count} question{result.question_count - result.correct_count === 1 ? ' is' : 's are'} marked below.
-              All {result.question_count} must be right to pass. Try again as often as you like.
-            </div>
-          </div>
-          <div className="row-actions" style={{ marginTop: 'var(--space-4)' }}>
-            <button className="button button-primary" onClick={onTryAgain}>Try again</button>
-            <Link className="button button-secondary" to={`/courses/${id}`}>Rewatch the videos</Link>
-          </div>
-        </Card>
-      ))}
+      <Card>
+        <fieldset className="question" disabled={checking}>
+          <legend>
+            <span className="question-number">Question {index + 1} of {questions.length}{solved.has(q.id) ? ' · solved' : ''}</span>
+            <QuestionText question={q} />
+            {typeHint(q.type) && <span className="muted question-hint">{typeHint(q.type)}</span>}
+          </legend>
+          <QuestionInput question={q} answer={answer} marks={right ? undefined : m} disabled={right || solved.has(q.id)} onChange={onAnswer} />
+        </fieldset>
 
-      {!result && quiz.passed && <div className="alert alert-info">You've already passed this level. This try is practice and won't change anything.</div>}
-      {error && <div className="alert alert-danger">{error}</div>}
-
-      {questions.map((q, i) => {
-        const selected = answers[q.id] ?? []
-        const mark = result ? (wrong.has(q.id) ? 'wrong' : 'right') : null
-        return (
-          <Card key={q.id}>
-            <fieldset className={`question${mark ? ` is-${mark}` : ''}`} disabled={Boolean(result) || checking}>
-              <legend>
-                <span className="question-number">
-                  Question {i + 1}
-                  {mark === 'right' && <> <Badge tone="ok">Correct</Badge></>}
-                  {mark === 'wrong' && <> <Badge tone="danger">Not quite</Badge></>}
-                </span>
-                <span className="question-text">{q.text}</span>
-                {q.type === 'multiple' && <span className="muted"> Choose all that apply.</span>}
-              </legend>
-              {q.options.map((o) => (
-                <label key={o.id} className={`option${selected.includes(o.id) ? ' is-selected' : ''}`}>
-                  <input
-                    type={q.type === 'single' ? 'radio' : 'checkbox'}
-                    name={q.id}
-                    checked={selected.includes(o.id)}
-                    onChange={(e) => choose(q, o.id, e.target.checked)}
-                  />
-                  <span>{o.text}</span>
-                </label>
-              ))}
-            </fieldset>
-          </Card>
-        )
-      })}
-
-      {!result && (
-        <Card>
-          <div className="row-actions">
-            <button className="button button-primary" onClick={() => void onCheck()} disabled={checking || answered < questions.length}>
-              {checking ? 'Checking…' : 'Check answers'}
-            </button>
-            <span className="muted">{answered < questions.length ? `${answered} of ${questions.length} answered` : 'All answered'}</span>
+        {feedback?.questionId === q.id && (
+          <div className={`check-feedback ${feedback.correct ? 'is-right' : 'is-wrong'}`} role="status">
+            {feedback.correct ? (
+              <><strong>Right!</strong> <PointsEarned points={feedback.points} /></>
+            ) : (
+              <><strong>Not quite.</strong> {wrongHint(q, feedback.missed)}</>
+            )}
           </div>
-        </Card>
-      )}
+        )}
+        {error && <div className="alert alert-danger" style={{ marginTop: 'var(--space-3)' }}>{error}</div>}
+
+        <div className="row-actions quiz-actions">
+          {right || solved.has(q.id) ? (
+            next && <button className="button button-primary" onClick={() => goTo(next)}>Next question</button>
+          ) : (
+            <>
+              <button className="button button-primary" onClick={() => void onCheck()} disabled={checking || (!isAnswered(q, answer) && answer.kind !== 'order')}>
+                {checking ? 'Checking…' : 'Check'}
+              </button>
+              {next && next.id !== q.id && <button className="button button-secondary" onClick={() => goTo(next)} disabled={checking}>Skip for now</button>}
+            </>
+          )}
+        </div>
+      </Card>
     </div>
   )
+}
+
+function wrongHint(q: AttemptQuestion, missed: boolean): string {
+  switch (q.type) {
+    case 'multiple': return missed ? 'Your picks are marked, and you missed some. Fix it and check again.' : 'Your picks are marked. Fix it and check again.'
+    case 'matching': return 'Each pair is marked. Re-pair the wrong ones and check again.'
+    case 'ordering': return 'Steps in the right place are marked right. Move the others and check again.'
+    case 'fill_blank': return 'Try again.'
+    default: return 'That option is ruled out. Pick another and check again.'
+  }
 }
 
 export default LevelQuizPage

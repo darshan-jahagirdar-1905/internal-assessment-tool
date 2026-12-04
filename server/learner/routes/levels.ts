@@ -61,8 +61,7 @@ export const levels = new Hono<AppEnv>()
 levels.get('/levels/:id/quiz', async (c) => {
   const level = await myLevel(uuidParam(c, 'id'), c.get('user').id)
   if (!level.unlocked) throw new HttpError(409, 'level_locked')
-  // V1 code name kept: the V1 quiz page shows a message for it (P6 renames it).
-  if (!level.items_done) throw new HttpError(409, 'videos_not_done')
+  if (!level.items_done) throw new HttpError(409, 'items_not_done')
 
   const questions = await learnerQuestions(sql(), { levelId: level.level_id }, level.enrollment_id)
   const solved = await sql()<{ question_id: string }[]>`

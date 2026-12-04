@@ -102,6 +102,7 @@ test('course list: items, modules and points available; after enrolling, the nex
   row = (await me.expect(200, 'GET', '/courses')).courses.find((c: Json) => c.id === course.id)
   assert.equal(row.enrollment.items_done, 0)
   assert.equal(row.enrollment.levels_cleared, 0)
+  assert.equal(row.enrollment.levels_first_time, 0)
   assert.equal(row.enrollment.points_earned, 0)
   assert.equal(row.enrollment.next_item.id, id.videos[0])
   assert.equal(row.enrollment.next_item.kind, 'video')
@@ -138,10 +139,10 @@ test('items: a video is not opened here, and locked items refuse', async () => {
     assert.equal(res.status, 409, path)
     assert.equal(res.body.error, 'lesson_locked', path)
   }
-  // The module quiz stays locked while items aren't done (V1 code kept until P6).
+  // The module quiz stays locked while items aren't done.
   const quiz = await me.get(`/levels/${levelId(0)}/quiz`)
   assert.equal(quiz.status, 409)
-  assert.equal(quiz.body.error, 'videos_not_done')
+  assert.equal(quiz.body.error, 'items_not_done')
 })
 
 test('videos: the report that completes one says it earned 10 points', async () => {
@@ -360,6 +361,10 @@ test('module 2: video, slides, quiz; then the final test is available', async ()
   assert.deepEqual(r.body, { correct: true, parts: null, points_earned: 30, module_cleared: true, practice: false })
   const page = await me.expect(200, 'GET', `/courses/${course.id}`)
   assert.equal(page.assessment.state, 'available')
+  // Module 1 had wrong checks; module 2's one question was right first time.
+  const row = (await me.expect(200, 'GET', '/courses')).courses.find((c: Json) => c.id === course.id)
+  assert.equal(row.enrollment.levels_cleared, 2)
+  assert.equal(row.enrollment.levels_first_time, 1)
 })
 
 test('final test: new types without the key, autosave with response, partial credit, points', async () => {

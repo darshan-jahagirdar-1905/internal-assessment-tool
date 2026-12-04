@@ -48,6 +48,19 @@ courses.get('/courses', async (c) => {
         'levels_total', (select count(*) from levels l where l.course_id = c.id),
         'levels_passed', (select count(*) from levels l where l.course_id = c.id and level_cleared(e.id, l.id)),
         'items_done', (select count(*) from lessons l where l.course_id = c.id and item_done(e.id, l.id)),
+        -- Modules done: quiz cleared and every item done (a module with no
+        -- quiz, as in V1 courses made before levels, isn't done on enrolling).
+        'levels_done', (select count(*) from levels l where l.course_id = c.id and level_cleared(e.id, l.id)
+                        and not exists (select 1 from lessons i where i.level_id = l.id and not item_done(e.id, i.id))),
+        -- Modules whose every quiz question was right at its first check (the
+        -- dashboard, architecture.md 8). Modules cleared by a V1 try count no.
+        'levels_first_time', (select count(*) from levels l
+                              where l.course_id = c.id
+                                and exists (select 1 from questions q where q.level_id = l.id)
+                                and not exists (select 1 from questions q where q.level_id = l.id
+                                                and not exists (select 1 from quiz_checks k
+                                                                where k.enrollment_id = e.id and k.question_id = q.id
+                                                                  and k.check_no = 1 and k.correct))),
         'points_earned', (select coalesce(sum(pl.points), 0) from points_ledger pl where pl.enrollment_id = e.id),
         -- The first item that is open and not done, in path order.
         'next_item', (select json_build_object('id', l.id, 'kind', l.kind, 'title', l.title, 'level_id', l.level_id,
@@ -70,7 +83,7 @@ courses.get('/courses', async (c) => {
     item_count: video_items + other_items,
     level_count: levels,
     points_available: courseAvailable(values, { video_items, other_items, quiz_questions, levels }),
-    enrollment: enrollment && { ...enrollment, levels_cleared: enrollment.levels_passed },
+    enrollment: enrollment && (({ levels_done, ...rest }) => ({ ...rest, levels_cleared: levels_done }))(enrollment),
   }))
   return c.json({ courses: list })
 })

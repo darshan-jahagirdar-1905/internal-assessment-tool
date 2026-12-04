@@ -25,18 +25,16 @@
 
 ### 0.3 V1 as built: where the code still differs from this document
 
-V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Since P4 the private Storage buckets (6.3) and the file routes (`POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`, `GET /courses/:id/cover`) are live on the server; no screen uses them until P7 and P8 save covers and file items. Since P5 **every V2 learner route in 7.2 is live** (items, module-quiz checks, points and ranks, the new question types in the final test), beside the V1 fields the screens still use; no screen calls the V2 parts until P6. Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
+V1 is on production at https://internal-assessment-tool.vercel.app (last V1 commit `e3872bd`, 16 Nov 2026). Since P4 the private Storage buckets (6.3) and the file routes (`POST /admin/courses/:id/files`, `GET /admin/courses/:id/files/:bucket/:name`, `GET /admin/courses/:id/cover`, `GET /courses/:id/cover`) are live on the server; no screen uses them until P7 and P8 save covers and file items. Since P5 **every V2 learner route in 7.2 is live** (items, module-quiz checks, points and ranks, the new question types in the final test), and since P6 **the learner screens use them** (section 8: My learning, catalog, course page, item page, module quiz one question at a time, final test with every type, the header's points); the V1 learner fields stay in the API beside the V2 ones until P9. Everything in sections 2–15 that is not listed below is already built: sign-in (4), RLS (6.2), video watch tracking (9.1), the final test's attempt, autosave, submit and due-date rules (9.2, 9.5), pass/fail from the current pass mark (9.3), assign by email, users and roles, CSV escaping (9.6), read-only published courses (9.7).
 
 | Area | V1 code today | V2 (this document) | Changed by |
 |---|---|---|---|
-| Module content | Videos only on screen. Since P2 the V1 builder writes one video lesson per video; since P3 the database locks and finishes items by lesson order; since P5 the learner API serves items (`POST /lessons/:id/open`, `/done`, items on the course page), but no screen uses them yet | Items of five kinds, ordered per module (9.9) | P6 |
-| Module quiz | On screen: answer every question, then one check for the whole quiz (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`); passed only if all correct in one try, otherwise retry the whole quiz; learner sees which questions were wrong. Since P5 `POST /levels/:id/quiz/check` (one question at a time) is live, but no screen calls it; `GET /levels/:id/quiz` still answers `videos_not_done` (not `items_not_done`) when items are left, for the V1 quiz page | One question at a time, fix and re-check until right (9.8) | P6 (V1 parts removed in P9) |
-| Question types | `single` and `multiple` only on screen and in the admin API. Since P3 the database checks and scores all seven; since P5 the learner API serves and accepts all seven (no answer key), but the admin API can't write the new types yet | Seven types (9.10) | P7 |
-| Points and ranks | Since P3 the database awards points (the V1 level quiz pays nothing); since P5 the learner API returns them (`GET /me`, course list and page, check, done, video progress, submit), but no screen shows them | 9.11 | P6 |
+| Module quiz | The V1 whole-quiz route (`POST /levels/:id/quiz`, `submit_level_quiz`, `level_quiz_attempts`) is still on the server but no screen calls it; a V1 passed try still clears a module | One question at a time only (9.8) | P9 |
+| Question types | `single` and `multiple` only in the admin API and admin screens. Since P3 the database checks and scores all seven; since P5 the learner API, and since P6 the learner screens, serve and take all seven (no answer key), but the admin API can't write the new types yet | Seven types (9.10) | P7 |
 | Course builder | One page, `/admin/courses/:id` (`CourseEditor`): details, levels with videos and quiz questions, final test, Import questions box, one Save (`PUT /admin/courses/:id/content`) | Create course, 4 steps (9.13) | P7, P8 |
 | Manage courses | `/admin`: course list with an inline "New course" box | Tiles, tabs, search, more columns (8) | P8 |
 | Results | Level quiz tries, first-try passes, average tries; CSV column "Levels passed" | Modules cleared, % right first time (7.3, 9.6) | P7, P8 |
-| Screen wording | "Level" | "Module" | P6, P8 |
+| Screen wording | "Level" on the admin screens (the learner screens say "Module" since P6) | "Module" | P8 |
 
 **Known V1 issues:**
 - The free Supabase plan pauses the database after about a week without activity. The daily Vercel Cron call to `/api/health` did not prevent a pause around 30 Nov 2026. For now a developer unpauses the project in the Supabase dashboard when it happens; a lasting fix is decided before the pilot (13.3).
@@ -646,7 +644,7 @@ In the tables below, **V2 new** and **V2 changed** mark what phases P5 (learner)
 | Method & path | Purpose |
 |---|---|
 | `GET /me` | **V2 changed.** The signed-in user (name, email, role) and `points: { total, last_7_days, rank: { name, min }, next_rank: { name, min } \| null }` |
-| `GET /courses` | **V2 changed.** Published courses, plus archived ones I'm enrolled in (I keep my results), each with: my enrollment state, modules cleared of total, items done of total, points earned and available, the next item to continue, whether it has a cover, my score if completed. First submits any of my open attempts that are past their due date |
+| `GET /courses` | **V2 changed.** Published courses, plus archived ones I'm enrolled in (I keep my results), each with: my enrollment state, modules cleared of total (a module counts once its quiz is cleared and its items are done) and how many of them had every question right at the first check, items done of total, points earned and available, the next item to continue, whether it has a cover, my score if completed. First submits any of my open attempts that are past their due date |
 | `GET /courses/:id/cover` | **V2 new.** Redirects (302) to a short-lived signed URL for the course's cover image; 404 if none. Allowed for courses I can see |
 | `POST /courses/:id/enroll` | Enroll myself in a published course that isn't past its due date. Idempotent. An unpublished course I'm not in answers 404 |
 | `GET /courses/:id` | **V2 changed.** A published course (or one I'm enrolled in): points earned and available; modules in order, each with title, goal, unlocked, cleared, points, its items in order (id, kind, title, length or page count when known, done, unlocked, points; for videos also the video id and resume position) and its quiz (question count, solved count, unlocked, cleared); the final test (state: not enrolled / locked / available / in progress / completed / closed, question count, my score). Anything else answers 404 |
@@ -831,7 +829,7 @@ V1 (16 Nov 2026) made courses a Duolingo-like path of levels. V2 (1 Dec 2026) re
 - Questions come in a shuffled order per learner; options, right-hand choices and steps are reshuffled every time a question is shown again.
 - Leaving and coming back keeps solved questions solved.
 - After clearing, the quiz can be taken again as **practice**: answers are checked the same way, nothing is stored and nothing is earned.
-- **V1 (until P6; its code is removed in P9):** the whole quiz is answered, then checked once by `submit_level_quiz`; all correct in one try passes, otherwise the learner sees which questions were wrong and retries the whole quiz (`level_quiz_attempts`).
+- **V1 (on screen until P6; its server code is removed in P9):** the whole quiz is answered, then checked once by `submit_level_quiz`; all correct in one try passes, otherwise the learner sees which questions were wrong and retries the whole quiz (`level_quiz_attempts`).
 
 ### 9.9 Items and when they are done (V2)
 
@@ -1082,7 +1080,7 @@ Items marked *(V2)* are added by the V2 steps.
 ├── web/                          # React + Vite frontend
 │   └── src/
 │       ├── pages/
-│       │   ├── learner/          # SignIn, Dashboard, Catalog, CoursePage, VideoPage, LevelQuizPage, AssessmentPage; (V2) ItemPage
+│       │   ├── learner/          # SignIn, Dashboard, Catalog, CoursePage, VideoPage, LevelQuizPage, AssessmentPage; (V2) ItemPage, QuestionInput + questionAnswers.ts (every question type), coursePath.ts (the path and the next step)
 │       │   └── admin/            # AdminHome (Manage courses), CourseEditor (V1 builder), QuestionListEditor, ImportQuestions + parseImport.ts, CourseResults, EnrollmentReport, Users; (V2) builder/ (the four steps, item and question editors), CoursePreview
 │       ├── api/                  # learnerApi.ts, adminApi.ts (fetch wrappers)
 │       ├── components/           # AppShell (top bar + teal nav), ui.tsx (Card, StatTile, EmptyState, Badge, Logo), Icon, VideoPlayer, ...

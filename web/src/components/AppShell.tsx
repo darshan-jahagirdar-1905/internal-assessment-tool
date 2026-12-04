@@ -9,7 +9,7 @@ import { EmptyState, Logo } from './ui.tsx'
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean }
 
 const learnerNav: NavItem[] = [
-  { to: '/', label: 'My courses', icon: 'book', end: true },
+  { to: '/', label: 'My learning', icon: 'book', end: true },
   { to: '/courses', label: 'Course catalog', icon: 'grid' },
 ]
 
@@ -60,6 +60,14 @@ function Shell() {
           <Logo />
         </NavLink>
         <div className="topbar-actions">
+          <NavLink
+            to="/"
+            className="points-chip"
+            title={`${me.points.rank.name} · ${me.points.total} points`}
+            aria-label={`${me.points.total} points, rank ${me.points.rank.name}`}
+          >
+            <Icon name="star" size={16} /> {me.points.total} pts
+          </NavLink>
           <span className="user-chip">
             <span className="avatar">{displayName.charAt(0)}</span>
             <span className="user-name">{displayName}</span>

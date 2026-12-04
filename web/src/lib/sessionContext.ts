@@ -9,8 +9,12 @@ export type Session =
   | { status: 'signed-in'; me: Me }
 
 export const SessionContext = createContext<Session>({ status: 'loading' })
+// Reloads who is signed in, so the header's points follow what was just
+// earned (architecture.md 8, 9.11).
+export const RefreshMeContext = createContext<() => void>(() => undefined)
 
 export const useSession = () => useContext(SessionContext)
+export const useRefreshMe = () => useContext(RefreshMeContext)
 
 export function useMe(): Me {
   const session = useSession()

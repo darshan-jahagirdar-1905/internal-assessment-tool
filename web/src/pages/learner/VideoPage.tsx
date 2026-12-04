@@ -3,22 +3,34 @@ import { Link, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client.ts'
 import { getCoursePage, reportProgress, reportVideoError, type CoursePage as Course } from '../../api/learnerApi.ts'
 import { Card, EmptyState } from '../../components/ui.tsx'
+import { useRefreshMe } from '../../lib/sessionContext.ts'
 import { loadYouTubeApi, PLAYER_STATE, type YTPlayer } from '../../lib/youtube.ts'
-import { ProgressBar } from './courseUi.tsx'
+import { moduleOf, stepAfter, stepLabel, type Step } from './coursePath.ts'
+import { PointsEarned, ProgressBar } from './courseUi.tsx'
 
-// Video player with watch tracking (architecture.md 9.1, execution step C3).
-// While the video plays in a visible tab, the 5-second segment under the
-// playhead is noted each second. Noted segments are sent to the server, which
-// decides what to credit. Seeking past a part never marks it watched.
+// A video item with watch tracking (architecture.md 8, 9.1, 9.9). While the
+// video plays in a visible tab, the 5-second segment under the playhead is
+// noted each second. Noted segments are sent to the server, which decides
+// what to credit. Seeking past a part never marks it watched. Watching 80%
+// finishes the item; then the page points the way to the next step.
 
-type CourseVideo = Course['videos'][number]
+type PlayerVideo = {
+  id: string
+  title: string
+  youtube_video_id: string
+  duration_seconds: number
+  watched_pct: number
+  completed: boolean
+  resume_position_seconds: number
+  points: number
+}
 
 const SEGMENT_SECONDS = 5
 const REPORT_EVERY_MS = 15000
 const MAX_SEGMENTS_PER_REPORT = 500
 
 const REFUSALS: Record<string, string> = {
-  video_locked: 'Watch the previous video first.',
+  video_locked: 'Finish the item before this one first.',
   past_due: "This course's due date has passed, so watching no longer counts.",
   course_not_open: 'This course is closed, so watching no longer counts.',
 }
@@ -37,59 +49,56 @@ function VideoPage() {
   if (notFound) return <EmptyState title="Course not found" text="It may not be published yet." />
   if (!course) return <p className="muted">Loading…</p>
 
-  const index = course.videos.findIndex((v) => v.id === videoId)
-  const video = course.videos[index]
+  const level = course.levels.find((l) => l.items.some((i) => i.video?.id === videoId))
+  const item = level?.items.find((i) => i.video?.id === videoId)
   const back = <p style={{ margin: 0 }}><Link to={`/courses/${course.id}`}>← {course.title}</Link></p>
 
-  if (!video) return <div className="stack">{back}<EmptyState title="Video not found" text="It may have been removed from this course." /></div>
-  if (!course.enrollment || video.locked) {
+  if (!level || !item?.video) return <div className="stack">{back}<EmptyState title="Video not found" text="It may have been removed from this course." /></div>
+  if (!course.enrollment || !item.unlocked) {
     return (
       <div className="stack">
         {back}
         <EmptyState
-          title={video.title}
-          text={course.enrollment ? 'Watch the previous video first. Each video unlocks when the one before it is 80% watched.' : 'Enroll in this course to watch its videos.'}
+          title={item.title}
+          text={course.enrollment ? 'Finish the items before this one first. Items unlock in order.' : 'Enroll in this course to start it.'}
         />
       </div>
     )
   }
 
-  // What comes after this video: the level quiz when this is the level's last
-  // video and its quiz isn't passed yet, else the next video, else the test.
-  const level = course.levels.find((l) => l.video_ids.includes(video.id))
-  const hasPath = course.levels.length > 1 || course.levels.some((l) => l.quiz.question_count > 0)
-  const next = course.videos[index + 1] ?? null
-  const quizNext = level && level.video_ids.at(-1) === video.id && level.quiz.question_count > 0 && !level.quiz.passed
-  const after: AfterAction = quizNext
-    ? { to: `/courses/${course.id}/levels/${level.id}/quiz`, label: 'Take the level quiz', note: 'This level\u2019s videos are done. Pass its quiz to unlock the next level.' }
-    : next
-      ? { to: `/courses/${course.id}/videos/${next.id}`, label: 'Next video', note: 'The next video is unlocked.' }
-      : { to: `/courses/${course.id}/assessment`, label: hasPath ? 'Go to the final test' : 'Go to the assessment', note: hasPath ? 'Pass every level to unlock the final test.' : 'Every video in this course needs to be watched to unlock the assessment.' }
-  const inLevel = level ? level.video_ids.indexOf(video.id) + 1 : 0
+  const video: PlayerVideo = {
+    id: item.video.id,
+    title: item.title,
+    youtube_video_id: item.video.youtube_video_id,
+    duration_seconds: item.duration_seconds ?? 0,
+    watched_pct: item.video.watched_pct,
+    completed: item.done,
+    resume_position_seconds: item.video.resume_position_seconds,
+    points: item.points,
+  }
+  const inModule = level.items.indexOf(item) + 1
   return (
     <div className="stack">
       <div>
         {back}
-        <h1 style={{ marginBottom: 0 }}>{video.title}</h1>
+        <h1 style={{ marginBottom: 0 }}>{item.title}</h1>
         <p className="muted" style={{ margin: 0 }}>
-          {hasPath && level
-            ? `Level ${level.position}: ${level.title} · video ${inLevel} of ${level.video_ids.length}`
-            : `Video ${video.position} of ${course.videos.length}`}
+          {moduleOf(course, level)}: {level.title} · item {inModule} of {level.items.length} · {item.points} pts
         </p>
       </div>
       {course.past_due && <div className="alert alert-info">{REFUSALS.past_due}</div>}
       {course.status === 'archived' && <div className="alert alert-info">{REFUSALS.course_not_open}</div>}
-      <Player key={video.id} video={video} after={after} tracking={course.status === 'published' && !course.past_due} />
+      <Player key={video.id} video={video} after={stepAfter(course, item.id)} tracking={course.status === 'published' && !course.past_due} />
     </div>
   )
 }
 
-type AfterAction = { to: string; label: string; note: string }
-
-function Player({ video, after, tracking }: { video: CourseVideo; after: AfterAction; tracking: boolean }) {
+function Player({ video, after, tracking }: { video: PlayerVideo; after: Step; tracking: boolean }) {
+  const refreshMe = useRefreshMe()
   const frameRef = useRef<HTMLDivElement>(null)
   const [pct, setPct] = useState(video.watched_pct)
   const [completed, setCompleted] = useState(video.completed)
+  const [earned, setEarned] = useState(0)
   const [problem, setProblem] = useState<string | null>(null)
   const [stopped, setStopped] = useState<string | null>(null)
 
@@ -134,6 +143,10 @@ function Player({ video, after, tracking }: { video: CourseVideo; after: AfterAc
         if (!cancelled) {
           setPct(p.watched_pct)
           if (p.completed) setCompleted(true)
+          if (p.points_earned > 0) {
+            setEarned(p.points_earned)
+            refreshMe()
+          }
         }
       } catch (err) {
         // Network problems: the segments stay pending and go with the next report.
@@ -214,7 +227,7 @@ function Player({ video, after, tracking }: { video: CourseVideo; after: AfterAc
       player = null
       frame.replaceChildren()
     }
-  }, [video, tracking])
+  }, [video, tracking, refreshMe])
 
   return (
     <div className="player-column stack">
@@ -225,19 +238,25 @@ function Player({ video, after, tracking }: { video: CourseVideo; after: AfterAc
       <Card>
         <div className="player-progress">
           <div className="grow">
-            <strong>{completed ? 'Watched' : `${pct}% watched`}</strong>
+            <strong>{completed ? 'Done' : `Watched ${pct}%`}</strong> {completed && <PointsEarned points={earned} />}
             <ProgressBar value={pct} label={`${video.title} watched`} />
             <p className="muted" style={{ margin: 'var(--space-2) 0 0' }}>
               {completed
-                ? after.note
-                : 'Watching 80% of the video completes it. Skipped parts and playback in a hidden tab are not counted.'}
+                ? afterNote(after)
+                : `80% finishes this item (${video.points} pts). Skipped parts and playback in a hidden tab are not counted.`}
             </p>
           </div>
-          {completed && <Link className="button button-primary" to={after.to}>{after.label}</Link>}
+          {completed && <Link className="button button-primary" to={after.to}>{stepLabel(after)}</Link>}
         </div>
       </Card>
     </div>
   )
+}
+
+function afterNote(step: Step): string {
+  if (step.kind === 'item') return 'The next item is unlocked.'
+  if (step.kind === 'quiz') return 'This module’s items are done. Clear its quiz to unlock the next module.'
+  return 'Clear every module to unlock the final test.'
 }
 
 export default VideoPage

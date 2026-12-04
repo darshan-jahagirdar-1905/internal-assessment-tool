@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { enroll, listMyCourses, type CourseListItem } from '../../api/learnerApi.ts'
 import { Card, EmptyState } from '../../components/ui.tsx'
-import { dueText, minutes } from './courseFormat.ts'
-import { EnrollmentBadge } from './courseUi.tsx'
+import { dueText } from './courseFormat.ts'
+import { CourseCover, EnrollmentBadge } from './courseUi.tsx'
 
-// Course catalog: published courses, enroll (execution step C2).
+// Course catalog (architecture.md 8): published courses with their cover,
+// what they teach, their size and points; enroll.
 function Catalog() {
   const navigate = useNavigate()
   const [courses, setCourses] = useState<CourseListItem[] | null>(null)
@@ -46,14 +47,16 @@ function Catalog() {
         <div className="grid grid-cards">
           {published.map((c) => (
             <section key={c.id} className="card course-tile">
+              {c.has_cover && <CourseCover courseId={c.id} />}
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <h2 className="course-card-title">{c.title}</h2>
                 <EnrollmentBadge course={c} />
               </div>
               {c.description && <p className="course-card-desc">{c.description}</p>}
               <p className="course-card-meta">
-                {c.video_count} video{c.video_count === 1 ? '' : 's'} · {minutes(c.total_seconds)} · {c.question_count} question{c.question_count === 1 ? '' : 's'}
+                {c.level_count} module{c.level_count === 1 ? '' : 's'} · {c.item_count} item{c.item_count === 1 ? '' : 's'} · final test of {c.question_count} question{c.question_count === 1 ? '' : 's'}
               </p>
+              <p className="course-card-meta">Up to {c.points_available} pts</p>
               {dueText(c.due_at) && <p className="course-card-meta">{dueText(c.due_at)}</p>}
               <div className="course-tile-actions">
                 {c.enrollment ? (

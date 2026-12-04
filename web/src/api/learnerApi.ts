@@ -2,8 +2,8 @@
 import { apiRequest } from './client.ts'
 
 export type Health = { ok: boolean; db: boolean; testSignin: boolean }
-// Points and ranks (architecture.md 9.11). V2 fields are added beside the V1
-// ones; no screen uses them until P6.
+// Points and ranks (architecture.md 9.11). The V1 fields beside the V2 ones
+// stay until P9; the screens use the V2 ones (P6).
 export type Rank = { name: string; min: number }
 export type MyPoints = { total: number; last_7_days: number; rank: Rank; next_rank: Rank | null }
 
@@ -36,6 +36,7 @@ export type CourseListItem = {
     levels_total: number
     levels_passed: number
     levels_cleared: number
+    levels_first_time: number // modules whose every quiz question was right at its first check
     items_done: number
     points_earned: number
     // The first item that is open and not done (null: none open right now).
