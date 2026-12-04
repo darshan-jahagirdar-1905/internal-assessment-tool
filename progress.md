@@ -8,6 +8,7 @@ Every change to this repo gets one row, newest first, in the same commit as the 
 
 | Date | Who | Area | What changed |
 |---|---|---|---|
+| 2026-12-04 | Darshan | docs | P1 is closed: CI passed with the smoke tests, the production deploy of `d736cd3` is Ready and Darshan's production check passed, recorded in `v2_execution_plan.md`. Next: P2 |
 | 2026-12-04 | Darshan | setup | P1 done: 32 smoke tests in `tests/smoke/` walk the learner, admin and security flows through the real API against a local database (`npm run test:smoke`, about 5 seconds), and CI now runs them on every push; the unused `PUT /admin/courses/:id/videos` and `/questions` routes are removed. Next: P2 |
 | 2026-12-04 | Darshan | api | Starting the final test after watching every video but before passing the last level's quiz now answers 409 `levels_not_passed` instead of a 500 server error (found by the P1 smoke tests; the screens never offered Start in that state) |
 | 2026-12-04 | Darshan | docs | P0 is closed: production checks passed after the `e2873d1` deploy, recorded in `v2_execution_plan.md` with notes for later sessions (cloud sessions can't push tags or reach the production site directly). Next: P1 |
