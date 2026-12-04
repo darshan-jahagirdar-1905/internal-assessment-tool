@@ -2,7 +2,7 @@
 
 **What this is:** the step-by-step plan for building V2 (`architecture.md` is the design; this file is the order of work). **One phase per session.** Each session starts with the session prompt in section 3, works on one phase only, and ends by updating this file (status table and session log) in its last commit.
 
-**Last updated:** 3 Dec 2026 · **Current phase:** P1 (next; P0 done)
+**Last updated:** 4 Dec 2026 · **Current phase:** P1 (next; P0 done)
 
 ---
 
@@ -12,7 +12,7 @@ Update this table in the commit that finishes a phase. Only one phase is "In pro
 
 | Phase | Name | Status | Finished (commit) |
 |---|---|---|---|
-| P0 | Foundations: tag V1, dependencies with zero audit warnings, Zod 4 | Done | 4 Dec 2026 |
+| P0 | Foundations: tag V1, dependencies with zero audit warnings, Zod 4 | Done | 4 Dec 2026 (`e2873d1`) |
 | P1 | Safety net: committed smoke tests, run in CI; unused V1 routes removed | Next | |
 | P2 | Database expand: new tables and columns, lessons from videos, V1 builder writes lessons | Not started | |
 | P3 | Database functions: items, per-question checks, points, new question types, partial credit | Not started | |
@@ -135,7 +135,7 @@ Newest first. One entry per session: date, phase, who, what was done, what diffe
 
 | Date | Phase | Who | Done | Differs from plan / open issues |
 |---|---|---|---|---|
-| 2026-12-04 | P0 | Darshan | `npm audit` now 0 in the API and `web/`. API: in-range updates (Hono 4.13.23, `@hono/node-server` 2.1.11, `postgres` 3.4.10, lint packages), Zod 4.6.7; web: in-range updates (React Router 7.18.7, Vite 6.4.6, lint packages). Zod 4 forms in code: `ZodType`, `z.email()`, `z.uuid()`, `z.iso.datetime()`; the email check trims and lower-cases before validating, as before. All 4.3 checks pass; every route in step 5 tried locally with real and bad inputs, and learner and admin pages loaded at desktop and phone width with no console errors | **Tag:** V1 is tagged **`v1.0.0`** on `8f92e5c` (an immutable GitHub release, made by Darshan on github.com), not `v1-final` as step 1 said; this cloud session cannot push tags. **Differs:** validation messages are worded by Zod 4 (for example "Too small: expected string to have >=1 characters"); the `{ error, details: [{ path, message }] }` shape is unchanged. **Later updates (`npm outdated`):** `@workos-inc/node` 12, `postgres` 4, `typescript` 5.9 / 7, `eslint` and `@eslint/js` 10, `globals` 17, `@types/node` 26, `tsx` 4.23, `vite` 8, `@vitejs/plugin-react` 6, `eslint-plugin-react-hooks` 7, `eslint-plugin-react-refresh` 0.5 |
+| 2026-12-04 | P0 | Darshan | `npm audit` now 0 in the API and `web/`. API: in-range updates (Hono 4.13.23, `@hono/node-server` 2.1.11, `postgres` 3.4.10, lint packages), Zod 4.6.7; web: in-range updates (React Router 7.18.7, Vite 6.4.6, lint packages). Zod 4 forms in code: `ZodType`, `z.email()`, `z.uuid()`, `z.iso.datetime()`; the email check trims and lower-cases before validating, as before. All 4.3 checks pass; every route in step 5 tried locally with real and bad inputs, and learner and admin pages loaded at desktop and phone width with no console errors | **Tag:** V1 is tagged **`v1.0.0`** on `8f92e5c` (an immutable GitHub release, made by Darshan on github.com), not `v1-final` as step 1 said; this cloud session cannot push tags. **Differs:** validation messages are worded by Zod 4 (for example "Too small: expected string to have >=1 characters"); the `{ error, details: [{ path, message }] }` shape is unchanged. **Later updates (`npm outdated`):** `@workos-inc/node` 12, `postgres` 4, `typescript` 5.9 / 7, `eslint` and `@eslint/js` 10, `globals` 17, `@types/node` 26, `tsx` 4.23, `vite` 8, `@vitejs/plugin-react` 6, `eslint-plugin-react-hooks` 7, `eslint-plugin-react-refresh` 0.5. **After the push:** CI green, production deploy Ready, `/api/health` ok; Darshan's production checks OK (4 Dec). **For later sessions:** cloud sessions can push commits but not tags, and their network blocks the production site, so check production health with the Vercel connector (`web_fetch_vercel_url`) |
 | 2026-12-03 | Planning | Darshan | This plan written after verifying the codebase and live setup (section 5) | Import-questions design (`architecture.md` 9.14) committed with it |
 
 ---
