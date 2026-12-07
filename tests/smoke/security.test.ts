@@ -69,6 +69,7 @@ test('admin routes are refused to learners', async () => {
     ['GET', `/admin/courses/${id}/preview`],
     ['PUT', `/admin/courses/${id}/pass-mark`, { pass_percentage: 1 }],
     ['POST', `/admin/courses/${id}/publish`],
+    ['GET', `/admin/courses/${id}/publish-check`],
     ['POST', `/admin/courses/${id}/duplicate`],
     ['POST', `/admin/courses/${id}/archive`],
     ['POST', `/admin/courses/${id}/assign`, { emails: [user.user] }],

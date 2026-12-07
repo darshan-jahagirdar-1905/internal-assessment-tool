@@ -300,10 +300,15 @@ test('publish checks for V2 content say what is wrong and where', async () => {
     ],
     final_questions: [Q.single('Only one')],
   })
+  // The dry run (Review & publish) lists the same problems and changes nothing.
+  const dry = await boss.expect(200, 'GET', `/admin/courses/${draft.id}/publish-check`)
+  assert.equal(dry.checks, 'v2')
+  assert.equal((await boss.expect(200, 'GET', `/admin/courses/${draft.id}`)).status, 'draft')
   const res = await boss.post(`/admin/courses/${draft.id}/publish`)
   assert.equal(res.status, 422)
   assert.equal(res.body.error, 'cannot_publish')
   const problems: Json[] = res.body.details
+  assert.deepEqual(dry.problems, problems)
   const [m1, m2] = saved.levels
   const find = (pattern: RegExp) => {
     const p = problems.find((x) => pattern.test(x.message))
@@ -350,6 +355,8 @@ test('V1 content gets the V1 checks; once the V2 builder has moved on, the V2 ch
   await boss.expect(200, 'PUT', `/admin/courses/${draft.id}/content`, v1)
   const asV1 = await boss.post(`/admin/courses/${draft.id}/publish`)
   assert.deepEqual(asV1.body.details, ['Add at least one final-test question.'])
+  assert.deepEqual(await boss.expect(200, 'GET', `/admin/courses/${draft.id}/publish-check`),
+    { checks: 'v1', problems: ['Add at least one final-test question.'] })
   await boss.expect(200, 'PUT', `/admin/courses/${draft.id}`, { build_step: 2 })
   const asV2 = await boss.post(`/admin/courses/${draft.id}/publish`)
   assert.deepEqual(asV2.body.details.map((p: Json) => p.message), [
@@ -359,8 +366,12 @@ test('V1 content gets the V1 checks; once the V2 builder has moved on, the V2 ch
 })
 
 test('the full V2 course publishes, then is read-only', async () => {
+  assert.deepEqual(await boss.expect(200, 'GET', `/admin/courses/${course.id}/publish-check`), { checks: 'v2', problems: [] })
   const published = await boss.expect(200, 'POST', `/admin/courses/${course.id}/publish`)
   assert.equal(published.status, 'published')
+  const after = await boss.get(`/admin/courses/${course.id}/publish-check`)
+  assert.deepEqual([after.status, after.body.error], [409, 'not_draft'])
+  assert.equal((await boss.get(`/admin/courses/${randomUUID()}/publish-check`)).status, 404)
   for (const [method, path, body] of [
     ['PUT', `/admin/courses/${course.id}/content`, toV2Body(course)],
     ['PUT', `/admin/courses/${course.id}`, { build_step: 4 }],

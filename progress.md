@@ -8,6 +8,7 @@ Every change to this repo gets one row, newest first, in the same commit as the 
 
 | Date | Who | Area | What changed |
 |---|---|---|---|
+| 2026-12-07 | Darshan | api | P8: a new read-only `GET /admin/courses/:id/publish-check` gives the publish checks without publishing, for the builder's Review & publish step (the same problems Publish would answer with; drafts only, nothing changed or logged) |
 | 2026-12-04 | Darshan | docs | P7 is closed: CI green, the production deploy of `0eb6d4a` is Ready and health ok; on production the V1 editor still saves and publishes a draft; recorded in `v2_execution_plan.md`. Next: P8 |
 | 2026-12-04 | Darshan | api | P7 (code): every V2 admin endpoint works: new courses from an outline, details with cover and builder step, saving modules with every item kind and all seven question types, a learner preview with no answer key, the V2 publish checks with where to fix each problem, duplicate copying everything (shared files open from the copy), and results with items done, modules cleared, first-time rates and partial credit; the CSV now has "Items done" and "Modules cleared". The V1 editor works as before. Next: push, then check on production that the V1 editor still saves and publishes a draft |
 | 2026-12-04 | Darshan | docs | P6 is closed: CI green, the production deploy of `1bd3a08` is Ready and health ok; on production a learner went through a V1-built test course end to end on the V2 screens; recorded in `v2_execution_plan.md`. Next: P7 |

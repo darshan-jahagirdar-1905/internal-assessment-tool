@@ -176,17 +176,41 @@ async function v1Problems(tx: Tx, id: string): Promise<string[]> {
   return problems
 }
 
+// Every problem that would stop publishing, in the shape the publish route
+// answers with: V2 problems with where to fix them, or V1 messages.
+async function publishProblems(tx: Tx, row: CourseRow, id: string): Promise<{ checks: 'v1' | 'v2'; problems: Problem[] | string[] }> {
+  const course = await loadCourse(tx, id)
+  return usesV2Checks(row, course)
+    ? { checks: 'v2', problems: await v2Problems(course) }
+    : { checks: 'v1', problems: await v1Problems(tx, id) }
+}
+
 export const publish = new Hono<AppEnv>()
+
+// The same checks without publishing, for the builder's Review & publish step
+// (architecture.md 7.3, 9.13). Read-only: nothing is changed or logged.
+publish.get('/courses/:id/publish-check', async (c) => {
+  const id = uuidParam(c, 'id')
+  const result = await sql().begin(async (tx) => {
+    await tx`set transaction read only`
+    const [row] = await tx<CourseRow[]>`
+      select id, title, description, pass_percentage, max_attempts, due_at, status, published_at, created_at,
+             category, cover_path, build_step
+      from courses where id = ${id}`
+    if (!row) throw new HttpError(404, 'not_found')
+    if (row.status !== 'draft') throw new HttpError(409, 'not_draft')
+    return publishProblems(tx, row, id)
+  })
+  return c.json(result)
+})
 
 publish.post('/courses/:id/publish', async (c) => {
   const id = uuidParam(c, 'id')
   const user = c.get('user')
   await sql().begin(async (tx) => {
     const row = await lockDraft(tx, id)
-    const course = await loadCourse(tx, id)
-    // V1: a list of messages (the V1 editor shows them). V2: messages with
-    // where to fix them.
-    const problems = usesV2Checks(row, course) ? await v2Problems(course) : await v1Problems(tx, id)
+    // V1: a list of messages (until P9). V2: messages with where to fix them.
+    const { problems } = await publishProblems(tx, row, id)
     if (problems.length > 0) throw new HttpError(422, 'cannot_publish', problems)
     await tx`update courses set status = 'published', published_at = now() where id = ${id}`
     await logActivity(tx, { actorUserId: user.id, action: 'course.published', courseId: id })
