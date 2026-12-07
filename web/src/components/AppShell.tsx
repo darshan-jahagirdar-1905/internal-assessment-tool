@@ -6,15 +6,16 @@ import { useSession } from '../lib/sessionContext.ts'
 import { Icon, type IconName } from './Icon.tsx'
 import { EmptyState, Logo } from './ui.tsx'
 
-type NavItem = { to: string; label: string; icon: IconName; end?: boolean }
+type NavItem = { to: string; label: string; icon: IconName; end?: boolean; divider?: boolean }
 
 const learnerNav: NavItem[] = [
   { to: '/', label: 'My learning', icon: 'book', end: true },
   { to: '/courses', label: 'Course catalog', icon: 'grid' },
 ]
 
-// Admin screens are added here as they are built (execution steps C1 and C5).
+// Admins only, after a divider (architecture.md 8).
 const adminNav: NavItem[] = [
+  { to: '/admin/create', label: 'Create course', icon: 'plus', divider: true },
   { to: '/admin', label: 'Manage courses', icon: 'layers', end: true },
   { to: '/admin/users', label: 'Users', icon: 'users' },
 ]
@@ -88,7 +89,7 @@ function Shell() {
         </button>
         <ul className={`nav-links${menuOpen ? ' open' : ''}`}>
           {items.map((item) => (
-            <li key={item.to}>
+            <li key={item.to} className={item.divider ? 'nav-divider' : undefined}>
               <NavLink to={item.to} end={item.end} onClick={() => setMenuOpen(false)}>
                 <Icon name={item.icon} size={18} /> {item.label}
               </NavLink>

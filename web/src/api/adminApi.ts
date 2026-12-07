@@ -29,7 +29,7 @@ export type CourseSummary = {
 export type Video = { id?: string; position?: number; title: string; youtube_video_id: string; duration_seconds: number }
 export type Option = { id?: string; position?: number; text: string; is_correct: boolean; match_text?: string | null }
 export type QuestionType = 'single' | 'multiple'
-export type Question = { id?: string; position?: number; text: string; type: QuestionType; points: number; options: Option[] }
+export type Question = { id?: string; position?: number; text: string; type: QuestionTypeV2; points: number; options: Option[] }
 
 export type Course = {
   id: string
@@ -275,3 +275,17 @@ export const requestUpload = (id: string, bucket: FileBucket, content_type: stri
 export const fileViewUrl = (courseId: string, bucket: FileBucket, path: string) =>
   `/api/admin/courses/${courseId}/files/${bucket}/${path.split('/').pop()}`
 export const coverUrl = (courseId: string) => `/api/admin/courses/${courseId}/cover`
+
+// GET /courses/:id/publish-check: the publish checks without publishing (P8),
+// for the builder's Review & publish step.
+export type PublishCheck = { checks: 'v2'; problems: PublishProblem[] } | { checks: 'v1'; problems: string[] }
+export const getPublishCheck = (id: string) => adminRequest<PublishCheck>(`/courses/${id}/publish-check`)
+
+// Uploads a file straight to Storage through a one-time signed link (9.12),
+// then returns its path for the course (cover_path) or an item (file_path).
+export async function uploadFile(courseId: string, bucket: FileBucket, file: Blob, contentType: string): Promise<string> {
+  const link = await requestUpload(courseId, bucket, contentType, file.size)
+  const res = await fetch(link.upload_url, { method: 'PUT', headers: { 'Content-Type': contentType, 'x-upsert': 'false' }, body: file })
+  if (!res.ok) throw new Error(`upload_failed_${res.status}`)
+  return link.path
+}

@@ -2,9 +2,12 @@ import { Route, Routes } from 'react-router-dom'
 import { AdminOnly, AppShell } from './components/AppShell.tsx'
 import AdminHome from './pages/admin/AdminHome.tsx'
 import AssessmentPage from './pages/learner/AssessmentPage.tsx'
-import CourseEditor from './pages/admin/CourseEditor.tsx'
+import BuilderPage from './pages/admin/builder/BuilderPage.tsx'
 import CourseResults from './pages/admin/CourseResults.tsx'
+import CourseSummary from './pages/admin/CourseSummary.tsx'
+import CreateCourse from './pages/admin/CreateCourse.tsx'
 import EnrollmentReport from './pages/admin/EnrollmentReport.tsx'
+import PreviewPage from './pages/admin/PreviewPage.tsx'
 import Users from './pages/admin/Users.tsx'
 import Catalog from './pages/learner/Catalog.tsx'
 import CoursePage from './pages/learner/CoursePage.tsx'
@@ -28,7 +31,10 @@ function App() {
         <Route path="/courses/:id/assessment" element={<AssessmentPage />} />
         <Route path="/courses/:id/levels/:levelId/quiz" element={<LevelQuizPage />} />
         <Route path="/admin" element={<AdminOnly><AdminHome /></AdminOnly>} />
-        <Route path="/admin/courses/:id" element={<AdminOnly><CourseEditor /></AdminOnly>} />
+        <Route path="/admin/create" element={<AdminOnly><CreateCourse /></AdminOnly>} />
+        <Route path="/admin/courses/:id" element={<AdminOnly><CourseSummary /></AdminOnly>} />
+        <Route path="/admin/courses/:id/build" element={<AdminOnly><BuilderPage /></AdminOnly>} />
+        <Route path="/admin/courses/:id/preview" element={<AdminOnly><PreviewPage /></AdminOnly>} />
         <Route path="/admin/courses/:id/results" element={<AdminOnly><CourseResults /></AdminOnly>} />
         <Route path="/admin/enrollments/:id" element={<AdminOnly><EnrollmentReport /></AdminOnly>} />
         <Route path="/admin/users" element={<AdminOnly><Users /></AdminOnly>} />

@@ -172,7 +172,7 @@ function OpenItem(props: { lessonId: string; title: string; points: number; afte
 
 // Readings are plain text (9.9): blank lines split paragraphs, line breaks
 // stay, and http(s) addresses become links. React escapes everything else.
-function Reading({ text }: { text: string }) {
+export function Reading({ text }: { text: string }) {
   const paragraphs = text.split(/\n\s*\n/).filter((p) => p.trim())
   return (
     <div className="reading">

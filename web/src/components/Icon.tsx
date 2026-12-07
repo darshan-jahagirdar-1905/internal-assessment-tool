@@ -1,7 +1,7 @@
 // Small line icons drawn inline, in the HRMS style (no icon package).
 type IconName =
   | 'book' | 'grid' | 'logout' | 'menu' | 'users' | 'chart' | 'check' | 'clock' | 'play' | 'layers'
-  | 'star' | 'file' | 'slides' | 'text' | 'link' | 'up' | 'down' | 'trophy'
+  | 'star' | 'file' | 'slides' | 'text' | 'link' | 'up' | 'down' | 'trophy' | 'plus'
 
 const paths: Record<IconName, string> = {
   book: 'M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2V5zm0 14a2 2 0 0 1 2-2h12',
@@ -21,6 +21,7 @@ const paths: Record<IconName, string> = {
   link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
   up: 'M12 19V5M5 12l7-7 7 7',
   down: 'M12 5v14M19 12l-7 7-7-7',
+  plus: 'M12 5v14M5 12h14',
   trophy: 'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3',
 }
 
