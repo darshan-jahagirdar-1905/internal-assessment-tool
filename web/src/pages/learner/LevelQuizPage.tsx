@@ -89,7 +89,7 @@ function Quiz({ quiz, courseId, back }: { quiz: LevelQuiz; courseId: string; bac
     setAnswers((a) => ({ ...a, [q.id]: next }))
     if (feedback?.questionId === q.id && !feedback.correct) setFeedback(null)
     // After a change, only the marks that still describe the answer stay:
-    // options ruled out, and the pairs the learner didn't touch.
+    // options already checked wrong (still shaded red), and the pairs the learner didn't touch.
     setMarks((m) => {
       const old = m[q.id]
       if (!old) return m
@@ -100,6 +100,9 @@ function Quiz({ quiz, courseId, back }: { quiz: LevelQuiz; courseId: string; bac
       return { ...m, [q.id]: kept }
     })
   }
+
+  // The one option picked was already checked wrong: nothing new to check.
+  const alreadyWrong = answer.kind === 'options' && answer.ids.length === 1 && (marks[q.id]?.ruledOut ?? []).includes(answer.ids[0])
 
   async function onCheck() {
     setChecking(true)
@@ -137,9 +140,9 @@ function Quiz({ quiz, courseId, back }: { quiz: LevelQuiz; courseId: string; bac
       m.options = parts.selected as Record<string, boolean>
       missed = Boolean(parts.missed)
     } else if (answer.kind === 'options') {
-      // One-option types: the chosen option is wrong and can't be picked again.
+      // One-option types: the chosen option is wrong. It stays shaded red
+      // (and stays selectable) until the learner picks another.
       m.ruledOut = [...(m.ruledOut ?? []), ...answer.ids]
-      setAnswers((a) => ({ ...a, [q.id]: { kind: 'options', ids: [] } }))
     } else if (answer.kind === 'pairs' && parts && !Array.isArray(parts)) {
       m.pairs = parts as Record<string, boolean>
     } else if (answer.kind === 'order' && Array.isArray(parts)) {
@@ -227,7 +230,7 @@ function Quiz({ quiz, courseId, back }: { quiz: LevelQuiz; courseId: string; bac
             next && <button className="button button-primary" onClick={() => goTo(next)}>Next question</button>
           ) : (
             <>
-              <button className="button button-primary" onClick={() => void onCheck()} disabled={checking || (!isAnswered(q, answer) && answer.kind !== 'order')}>
+              <button className="button button-primary" onClick={() => void onCheck()} disabled={checking || (!isAnswered(q, answer) && answer.kind !== 'order') || alreadyWrong}>
                 {checking ? 'Checking…' : 'Check'}
               </button>
               {next && next.id !== q.id && <button className="button button-secondary" onClick={() => goTo(next)} disabled={checking}>Skip for now</button>}
@@ -245,7 +248,7 @@ function wrongHint(q: AttemptQuestion, missed: boolean): string {
     case 'matching': return 'Each pair is marked. Re-pair the wrong ones and check again.'
     case 'ordering': return 'Steps in the right place are marked right. Move the others and check again.'
     case 'fill_blank': return 'Try again.'
-    default: return 'That option is ruled out. Pick another and check again.'
+    default: return 'That answer isn’t right. Pick another and check again.'
   }
 }
 

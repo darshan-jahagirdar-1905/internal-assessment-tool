@@ -30,8 +30,8 @@ export function QuestionInput({ question: q, answer, marks, disabled, onChange }
               <input
                 type={one ? 'radio' : 'checkbox'}
                 name={q.id}
-                checked={selected && !ruledOut}
-                disabled={disabled || ruledOut}
+                checked={selected}
+                disabled={disabled}
                 onChange={(e) => {
                   const ids = one ? [o.id] : e.target.checked ? [...answer.ids, o.id] : answer.ids.filter((id) => id !== o.id)
                   onChange({ kind: 'options', ids })

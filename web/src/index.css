@@ -674,7 +674,6 @@ textarea.input { min-height: 80px; resize: vertical; }
 .option-list { display: grid; gap: var(--space-2); }
 .option.is-right { border-color: var(--ok); background: #e6f5ec; }
 .option.is-wrong { border-color: var(--danger); background: #fdeaea; }
-.option input:disabled + span { text-decoration: line-through; color: var(--text-muted); }
 .mark-right { color: var(--ok); font-weight: 600; font-size: 0.9rem; white-space: nowrap; }
 .mark-wrong { color: var(--danger); font-weight: 600; font-size: 0.9rem; white-space: nowrap; }
 .check-feedback { margin-top: var(--space-3); padding: var(--space-3); border-radius: var(--radius); }
